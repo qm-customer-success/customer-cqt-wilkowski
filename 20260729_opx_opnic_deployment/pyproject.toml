@@ -1,0 +1,23 @@
+[project]
+name = "qm"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "qm-qua>=1.3.1",
+    "qualang-tools>=0.22.0",
+    "numpy>=2.5.0",
+    "matplotlib>=3.10.9",
+    "plotly>=6.8.0",
+    "cycler>=0.12.1",
+    "scipy>=1.17.1",
+    "ipykernel>=7.3.0",
+]
+
+[project.optional-dependencies]
+# Only for demo_qdac_qua_integration.py. That demo also needs the QDAC-II driver,
+# which is not pip-installable - clone it next to this repo (or set QDAC_DRIVER_PATH).
+# qdac = ["pyvisa>=1.16.2"]
+
+[tool.uv]
+# This is a collection of runnable scripts, not an installable package.
+package = false
