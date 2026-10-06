@@ -1,0 +1,3 @@
+[build]
+package = "app"
+configs = ["app"]

@@ -1,0 +1,92 @@
+# %%
+from __future__ import annotations
+
+import sys
+
+import quarc
+from quarc_observe import (
+    ConditionalLoadConfig,
+    Observe,
+    ObserveModuleConfig,
+    ThresholdConfig,
+)
+from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
+from shared import (
+    CURRENT_DIR,
+    DataConfig,
+    camera_config,
+    capture_frames_async,
+    classify_frames,
+    default_output_dir,
+    fetch_job_result,
+    parse_capture_args,
+    plot_occupation_transfer,
+    print_frame_timing,
+    print_qua_timing,
+)
+
+args = parse_capture_args(__doc__, default_output_dir(__file__))
+args.opx = "cs"
+args.opc = "opc-3"
+
+root = CURRENT_DIR
+args.output_dir.mkdir(parents=True, exist_ok=True)
+
+from app.impl.readout_experiment import ReadoutExperiment
+
+quarc.build(root)
+sys.path.insert(0, str(root))
+sys.path.insert(0, str(root / ".quarc" / "build"))
+
+classifier_cfg = ThresholdConfig(calibration_dir=DataConfig["calibration_bundle_dir"])
+observe = quarc.module(
+    Observe,
+    target=args.opc,
+    transport={
+        ObserveInterface: quarc.Transport.OPNIC,
+        FrameTransferInterface: quarc.Transport.GRPC,
+    },
+    config=ObserveModuleConfig(
+        camera_config=camera_config(args.camera),
+        classifier_config=classifier_cfg,
+        planner_config=ConditionalLoadConfig(),
+        enable_latency_tracking=True,
+        capture_last_frame=True,
+    ),
+)
+
+ReadoutExperiment.FULL_ARRAY_LEN = DataConfig["grid_cols"] * DataConfig["grid_rows"]
+experiment = quarc.module(ReadoutExperiment, observe=observe, target=args.opx)
+
+# run() reads out twice (beginning + end). One Observe, one deploy: the capture
+# runs on a background thread, concurrently with job.wait(), not ahead of it.
+# Pulling pixels over gRPC is slow enough (observed >30s under concurrent load,
+# well past the default unary_call budget) that it needs a raised ceiling.
+job = quarc.run(
+    experiment.run,
+    root=root,
+    debug=quarc.Debug(level=quarc.INFO, timing=True),
+    timeouts=quarc.timeouts(unary_call=120),
+)
+try:
+    frames = capture_frames_async(job, count=2)
+    job.wait(timeout=180)
+    if job.status.trigger_error:
+        raise RuntimeError(job.status.trigger_error)
+    frame_init, frame_final = frames.result(timeout=90)
+    print_frame_timing(root)
+    print_qua_timing(job)
+finally:
+    job.stop()
+occ_mat_final = classify_frames(frame_final, DataConfig["calibration_bundle_dir"])
+
+# check the result from OPX
+data = fetch_job_result(
+    job,
+    ReadoutExperiment.__name__,
+    quarc.target(args.opx),
+    ["atom_location"],
+)
+
+# plot the results
+plot_occupation_transfer(frame_init, frame_final, data["atom_location"]["value"], occ_mat_final)
