@@ -22,9 +22,11 @@ from typing import Any
 
 import quarc
 from generated.qua.modules.readout_experiment import ReadoutExperiment as ReadoutExperimentBase
-from qm.qua import assign, declare, declare_stream, for_, if_, save, stream_processing, wait, while_
+from qm.qua import assign, declare, declare_stream, for_, if_, save, stream_processing, while_
 from qm_runtime.qua.debug import INFO, qm_debug
 from quarc_observe.packets import MAX_CHUNK_ACTIONS
+
+from qua_macros.long_wait import long_wait
 
 
 class ReadoutExperiment(ReadoutExperimentBase):
@@ -32,12 +34,7 @@ class ReadoutExperiment(ReadoutExperimentBase):
     # Observe keeps only the latest frame, so frame 0's pixels must be fully pulled off
     # the host's gRPC connection before frame 1 overwrites the slot — pulling a frame
     # remotely (not shm-local) measured ~30 s on hardware, so the gap needs margin over that.
-    # wait()'s argument is parsed as a Java (signed 32-bit) int, so a single call caps at
-    # 2_147_483_647 cycles (~8.59 s); chained via a real for_ loop below (not a
-    # Python-unrolled one — back-to-back wait() calls with nothing between them
-    # collapsed into a single wait in practice, confirmed on hardware).
-    FRAME_GAP_CHUNK_CYCLES = 2_000_000_000  # 8 s
-    FRAME_GAP_CHUNKS = 5  # ~40 s total — margin over the ~30 s observed pixel-pull time
+    FRAME_GAP_CYCLES = 5_000_000_000  # ~20 s total — margin over the ~10 s observed pixel-pull time
 
     def config(self) -> dict[str, Any]:
         return quarc.auto_config()
@@ -49,17 +46,20 @@ class ReadoutExperiment(ReadoutExperimentBase):
         self.remaining = declare(int)
         self.pulled = declare(int)
         self.i = declare(int)
-        self.gap_i = declare(int)
         self.atom_location_stream = declare_stream()
 
-    def capture_atom_locations(self) -> None:
-        """Save the full occupancy array and stream it to the host."""
+    def capture_frame(self) -> None:
+        """Trigger one Observe camera capture and block until it is queued."""
         self.observe.arm()
         h = self.observe.start_readout()
         assign(self.num_actions, h.result())
-        qm_debug(INFO, "queued=", self.num_actions)
+        qm_debug(INFO, "frame captured, queued=", self.num_actions)
 
-    def save_atom_locations(self) -> None:
+    def populate_atom_locations(self) -> None:
+        """Write the Observe classification into ``atom_location_full_qua`` and stream it.
+
+        Planner actions are the empty-site indices. Occupied sites stay 1.
+        """
         assign(self.remaining, self.observe.available_actions())
         with while_(self.remaining > 0):
             chunk = self.observe.pull_next_actions(self.remaining)
@@ -88,10 +88,9 @@ class ReadoutExperiment(ReadoutExperimentBase):
 
     def run(self) -> None:
         # Frame 0 (beginning): also the readout the occupancy array uses.
-        self.capture_atom_locations()
-        self.save_atom_locations()
-        with for_(self.gap_i, 0, self.gap_i < self.FRAME_GAP_CHUNKS, self.gap_i + 1):
-            wait(self.FRAME_GAP_CHUNK_CYCLES)
+        self.capture_frame()
+        self.populate_atom_locations()
+        long_wait(self.FRAME_GAP_CYCLES)
         # Frame 1 (end): same Observe, no planner output needed from it.
-        self.capture_atom_locations()
+        self.capture_frame()
         self.discard_actions()

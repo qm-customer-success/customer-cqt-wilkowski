@@ -5,10 +5,10 @@ from pathlib import Path
 
 import matplotlib
 from shared import (
+    CURRENT_DIR,
     DataConfig,
     calibrate_atom_classifier,
     capture_frames,
-    default_output_dir,
     parse_capture_args,
     plot_frames,
     save_frames,
@@ -25,7 +25,8 @@ USE_CROPPED_REFERENCE = False
 OUTPUT_DIR = Path("~/observe/data/calibration_bundle").expanduser()
 
 
-args = parse_capture_args(__doc__, default_output_dir(__file__))
+# Calibration frames stay under classical/data with the bundle.
+args = parse_capture_args(__doc__, CURRENT_DIR / "classical/data" / Path(__file__).stem)
 frames = capture_frames(
     camera=args.camera,
     target=args.opc,

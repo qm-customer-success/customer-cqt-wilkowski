@@ -11,6 +11,7 @@ from quarc_observe import (
     ThresholdConfig,
 )
 from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
+
 from shared import (
     CURRENT_DIR,
     DataConfig,
@@ -26,8 +27,11 @@ from shared import (
 )
 
 args = parse_capture_args(__doc__, default_output_dir(__file__))
-args.opx = "cs"
-args.opc = "opc-3"
+# args = parse_capture_args(
+#     __doc__,
+#     default_output_dir(__file__),
+#     configure=lambda parser: parser.set_defaults(opx="cs", opc="opc-3"),
+# )
 
 root = CURRENT_DIR
 args.output_dir.mkdir(parents=True, exist_ok=True)

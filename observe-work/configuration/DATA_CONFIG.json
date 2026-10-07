@@ -100,5 +100,27 @@
     "calibration_bundle_dir": "classical/data/calibration_bundle",
     "calibration_frames_dir": "classical/data/synthetic_8x10_k0.00e+00",
     "grid_cols": 10,
-    "grid_rows": 8
+    "grid_rows": 8,
+    "tweezer_column_location": [
+        80000000,
+        84444444,
+        88888888,
+        93333333,
+        97777777,
+        102222222,
+        106666666,
+        111111111,
+        115555555,
+        120000000
+    ],
+    "tweezer_row_location": [
+        80000000,
+        85714285,
+        91428571,
+        97142857,
+        102857142,
+        108571428,
+        114285714,
+        120000000
+    ]
 }

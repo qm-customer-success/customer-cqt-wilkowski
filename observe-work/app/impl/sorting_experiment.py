@@ -1,0 +1,270 @@
+"""Implementation of `SortingExperiment`, a **qua** module.
+
+This file is yours. `quarc build` writes it once and never overwrites it, so re-running after you
+edit is safe.
+
+Row-by-row left-compression atom sorting (ported from the standalone
+``20260915_amp_mod_sorting/04_arb_tone_MJ_row_sort.py`` script) wrapped as a quarc module so it can
+be bracketed by two camera captures through `observe` (one before the sort, one after) the same way
+`ReadoutExperiment` captures its frames. The row-compression assignment, minimal-jerk chirp
+playback, and detector-ADC loopback are unchanged from the original script. The occupation the
+sort moves comes from the camera capture instead of a seeded matrix.
+
+`build_sort_plan()` and `load_amp_calibration()` are plain-Python classmethods (no QUA). The host
+script (``03a_end_to_end_sorting.py``) parses the target occupation and tweezer frequencies out of
+`DataConfig` and sets them here before the program is built. The initial occupation is not known
+then: `run` writes it from the camera capture, the same way `ReadoutExperiment` fills
+`atom_location`.
+"""
+
+from types import SimpleNamespace
+from typing import Any
+
+import quarc
+from generated.qua.modules.sorting_experiment import SortingExperiment as SortingExperimentBase
+from qm.qua import (
+    align,
+    assign,
+    declare,
+    declare_stream,
+    for_,
+    frame_rotation_2pi,
+    if_,
+    measure,
+    save,
+    stream_processing,
+    while_,
+)
+from qm_runtime.qua.debug import INFO, qm_debug
+from quarc_observe.packets import MAX_CHUNK_ACTIONS
+
+from qua_macros.long_wait import long_wait
+
+
+class SortingExperiment(SortingExperimentBase):
+    # Set from ``03a_end_to_end_sorting.py`` (parsed out of DataConfig) before the QUA program
+    # is built. The target is the occupation to sort into; the tweezer locations are the column
+    # and row intermediate frequencies of that same grid.
+    ATOM_TARGET_LOCATION = None
+    TWEEZER_COLUMN_LOCATION = None
+    TWEEZER_ROW_LOCATION = None
+
+    # Overridden from ``03a_end_to_end_sorting.py`` before the QUA program is built.
+    # Both are Python-time branches: they include or omit the corresponding QUA.
+    CHECK_READOUT_WITH_LOOPBACK = True
+    # 0: start immediately. 1: block on Ext Trig 2. 2: loopback trigger, then wait.
+    TRIGGER_MODE = 0
+
+    # Observe keeps only the latest frame, so frame 0's pixels must be fully pulled off
+    # the host's gRPC connection before frame 1 overwrites the slot. Same margin as
+    # `ReadoutExperiment.FRAME_GAP_CYCLES`, measured on hardware for a remote pixel pull.
+    FRAME_GAP_CYCLES = 5_000_000_000  # ~20 s total — margin over the ~10 s observed pixel-pull time
+
+    def config(self) -> dict[str, Any]:
+        from configuration import config as qua_config
+
+        return qua_config
+
+    @classmethod
+    def build_sort_plan(cls) -> SimpleNamespace:
+        """Python-only (no QUA): target occupation and tweezer frequencies the QUA program is
+        built from. The initial occupation comes from the camera capture inside `run`."""
+        from configuration import NUM_X_TWEEZERS
+
+        if cls.ATOM_TARGET_LOCATION is None or cls.TWEEZER_COLUMN_LOCATION is None or cls.TWEEZER_ROW_LOCATION is None:
+            raise RuntimeError(
+                "Set ATOM_TARGET_LOCATION, TWEEZER_COLUMN_LOCATION, and TWEEZER_ROW_LOCATION "
+                "from DataConfig before building the program"
+            )
+
+        total_number_of_tweezers = NUM_X_TWEEZERS
+        assert total_number_of_tweezers >= 1
+
+        atom_target_list = [[int(value) for value in row] for row in cls.ATOM_TARGET_LOCATION]
+        column_IFs = [int(value) for value in cls.TWEEZER_COLUMN_LOCATION]
+        row_IFs = [int(value) for value in cls.TWEEZER_ROW_LOCATION]
+        nb_of_rows = len(atom_target_list)
+        nb_of_cols = len(atom_target_list[0]) if nb_of_rows else 0
+        if nb_of_rows == 0 or nb_of_cols == 0:
+            raise ValueError("atom_target_location is empty")
+        if any(len(row) != nb_of_cols for row in atom_target_list):
+            raise ValueError("atom_target_location must be rectangular")
+        if len(column_IFs) != nb_of_cols:
+            raise ValueError(
+                f"tweezer_column_location has {len(column_IFs)} entries, atom target has {nb_of_cols} columns"
+            )
+        if len(row_IFs) != nb_of_rows:
+            raise ValueError(f"tweezer_row_location has {len(row_IFs)} entries, atom target has {nb_of_rows} rows")
+
+        atom_target_1d = [value for row in atom_target_list for value in row]
+        target_frequencies_full = [
+            [column_IFs[col] if atom_target_list[row][col] else 0 for col in range(nb_of_cols)]
+            for row in range(nb_of_rows)
+        ]
+        target_frequencies_1d = [value for row in target_frequencies_full for value in row]
+
+        return SimpleNamespace(
+            total_number_of_tweezers=total_number_of_tweezers,
+            nb_of_cols=nb_of_cols,
+            nb_of_rows=nb_of_rows,
+            array_len=nb_of_rows * nb_of_cols,
+            column_IFs=column_IFs,
+            row_IFs=row_IFs,
+            atom_target_list=atom_target_list,
+            atom_target_1d=atom_target_1d,
+            target_frequencies_full=target_frequencies_full,
+            target_frequencies_1d=target_frequencies_1d,
+        )
+
+    @classmethod
+    def load_amp_calibration(cls):
+        """X/Y `Calibration` objects, loaded (or defaulted) exactly like the host script needs
+        them for `check_tweezer_computation_latency` after the job completes."""
+        from amplitude_calibration import load_xy_amp_calibration
+
+        return load_xy_amp_calibration(file_name=cls.__name__)
+
+    def declarations(self) -> None:
+        self.plan = self.build_sort_plan()
+        self.x_amp_calibration, self.y_amp_calibration = self.load_amp_calibration()
+
+        self.raw_adc = declare_stream(adc_trace=True)
+        self.current_row = declare(int)
+        self.atom_target_full_qua = declare(int, value=self.plan.atom_target_1d)
+        self.target_frequencies_full_qua = declare(int, value=self.plan.target_frequencies_1d)
+        self.row_frequencies_qua = declare(int, value=self.plan.row_IFs)
+        self.column_frequencies_qua = declare(int, value=self.plan.column_IFs)
+        # Occupied until the capture marks empty sites, matching ReadoutExperiment.
+        self.atom_location_full_qua = declare(int, value=[1] * self.plan.array_len)
+        self.atom_location_stream = declare_stream()
+
+        self.frame_queue_count = declare(int)
+        self.remaining = declare(int)
+        self.pulled = declare(int)
+        self.site_index = declare(int)
+
+    def capture_frame(self) -> None:
+        """Trigger one Observe camera capture and block until it is queued."""
+        self.observe.arm()
+        handle = self.observe.start_readout()
+        assign(self.frame_queue_count, handle.result())
+        qm_debug(INFO, "frame captured, queued=", self.frame_queue_count)
+
+    def populate_atom_locations(self) -> None:
+        """Write the Observe classification into ``atom_location_full_qua`` and stream it.
+
+        Planner actions are the empty-site indices. Occupied sites stay 1.
+        """
+        assign(self.remaining, self.observe.available_actions())
+        with while_(self.remaining > 0):
+            chunk = self.observe.pull_next_actions(self.remaining)
+            assign(self.pulled, chunk["num_actions"])
+            # Unroll with a Python index. chunk["actions"][qua_var] aborts the process.
+            for index in range(MAX_CHUNK_ACTIONS):
+                with if_(self.pulled > index):
+                    atom_index = chunk["actions"][index]
+                    assign(self.atom_location_full_qua[atom_index], 0)
+                    qm_debug(INFO, "empty atom index=", atom_index)
+            assign(self.remaining, self.remaining - self.pulled)
+
+        with for_(self.site_index, 0, self.site_index < self.plan.array_len, self.site_index + 1):
+            save(self.atom_location_full_qua[self.site_index], self.atom_location_stream)
+
+    def discard_actions(self) -> None:
+        """Drain the plan so the next arm() does not fail on a non-empty queue."""
+        assign(self.remaining, self.observe.available_actions())
+        with while_(self.remaining > 0):
+            chunk = self.observe.pull_next_actions(self.remaining)
+            assign(self.remaining, self.remaining - chunk["num_actions"])
+
+    def run(self) -> None:
+        from configuration import (
+            DETECTOR_INPUT_PORT,
+            all_tweezer_elements,
+            number_of_segments,
+            segment_length,
+            x_tweezer_elements,
+            x_tweezer_phases,
+            y_tweezer_elements,
+            y_tweezer_phases,
+        )
+        from qua_macros.array_sorting_macros import assign_tweezers_to_atoms, find_number_of_tweezers, get_current_row
+        from qua_macros.minimal_jerk import play_minimal_jerk_chirp
+        from qua_macros.triggers import wait_for_external_trigger
+
+        plan = self.plan
+
+        # 0: start immediately. 1: block on Ext Trig 2. 2: loopback trigger, then wait.
+        wait_for_external_trigger(self.TRIGGER_MODE)
+
+        # Frame 0 (before sorting): the classification is the occupation the sort moves.
+        self.capture_frame()
+        self.populate_atom_locations()
+
+        for index, element in enumerate(x_tweezer_elements):
+            frame_rotation_2pi(float(x_tweezer_phases[index]), element)
+        for index, element in enumerate(y_tweezer_elements):
+            frame_rotation_2pi(float(y_tweezer_phases[index]), element)
+
+        with for_(self.current_row, 0, self.current_row < plan.nb_of_rows, self.current_row + 1):
+            atom_location_qua, atom_target_qua, target_frequencies_qua = get_current_row(
+                self.current_row,
+                plan.nb_of_cols,
+                self.atom_location_full_qua,
+                self.atom_target_full_qua,
+                self.target_frequencies_full_qua,
+            )
+            number_of_tweezers = find_number_of_tweezers(
+                atom_location_qua, atom_target_qua, plan.total_number_of_tweezers
+            )
+            frequencies_qua, detunings_qua = assign_tweezers_to_atoms(
+                number_of_tweezers,
+                plan.total_number_of_tweezers,
+                atom_location_qua,
+                self.column_frequencies_qua,
+                target_frequencies_qua,
+                plan.nb_of_cols,
+            )
+
+            # force to wait until the calculation is completed
+            align()
+
+            for index, element in enumerate(x_tweezer_elements):
+                with if_(number_of_tweezers > index):
+                    play_minimal_jerk_chirp(
+                        element,
+                        frequencies_qua[index],
+                        detunings_qua[index],
+                        segment_length,
+                        number_of_segments,
+                        amp_calibration=self.x_amp_calibration,
+                    )
+
+                    # play the y-tweezer along if there is any x-tweezer assigned
+                    if index == 0:
+                        play_minimal_jerk_chirp(
+                            y_tweezer_elements[0],
+                            self.row_frequencies_qua[self.current_row],
+                            0,
+                            segment_length,
+                            number_of_segments,
+                            amp_calibration=self.y_amp_calibration,
+                        )
+
+            if self.CHECK_READOUT_WITH_LOOPBACK:
+                measure("readout", "detector", adc_stream=self.raw_adc)
+            align(*all_tweezer_elements, "detector")
+
+        with stream_processing():
+            self.atom_location_stream.save_all("atom_location")
+            if self.CHECK_READOUT_WITH_LOOPBACK:
+                if DETECTOR_INPUT_PORT == 1:
+                    self.raw_adc.input1().save_all("raw_data")
+                else:
+                    self.raw_adc.input2().save_all("raw_data")
+
+        # Frame 1 (after sorting): give the host time to pull frame 0's pixels before
+        # Observe's buffer is overwritten, the same margin as `ReadoutExperiment`.
+        long_wait(self.FRAME_GAP_CYCLES)
+        self.capture_frame()
+        self.discard_actions()

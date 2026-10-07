@@ -1,34 +1,12 @@
-import json
 import sys
 from pathlib import Path
 from typing import Collection
 
 import matplotlib.pyplot as plt
+import quarc
+from configuration import DataConfig, TeledyneConfig
 
 CURRENT_DIR = Path(__file__).parent
-DATA_CONFIG_PATH = CURRENT_DIR / "DATA_CONFIG.json"
-TELEDYNE_CONFIG_PATH = CURRENT_DIR / "TELEDYNE_CONFIG.json"
-
-
-class Config(dict):
-    def __init__(self, config_path: Path):
-        self.config_path = config_path
-        self.load()
-
-    def load(self) -> None:
-        if self.config_path.exists():
-            with open(self.config_path) as f:
-                super().__init__(json.load(f))
-        else:
-            super().__init__()
-
-    def save(self) -> None:
-        with open(self.config_path, "w") as f:
-            json.dump(self, f, indent=4, sort_keys=True)
-
-
-TeledyneConfig = Config(TELEDYNE_CONFIG_PATH)
-DataConfig = Config(DATA_CONFIG_PATH)
 
 
 def calibrate_atom_classifier(
@@ -204,10 +182,29 @@ def plot_frame(frame, save_path=None, title=None):
 
 
 def default_output_dir(file) -> Path:
-    return CURRENT_DIR / "classical/data" / Path(file).stem
+    """``data_local/YYYYMMDD/HHMMSS_<script>/`` for one run.
+
+    Calibration and synthetic datasets stay under ``classical/data``.
+    """
+    from datetime import datetime
+
+    now = datetime.now()
+    return (
+        CURRENT_DIR
+        / "data_local"
+        / now.strftime("%Y%m%d")
+        / f"{now.strftime('%H%M%S')}_{Path(file).stem}"
+    )
 
 
-def parse_capture_args(description, output_dir):
+def parse_capture_args(description, output_dir, configure=None):
+    """Parse the shared capture flags, then any script-specific ones.
+
+    `configure`, when given, is called with the `ArgumentParser` after the shared flags are
+    registered and before parsing. A script adds its own flags or overrides a default there::
+
+        parse_capture_args(__doc__, default_output_dir(__file__), lambda p: p.set_defaults(opx="cs"))
+    """
     import argparse
 
     parser = argparse.ArgumentParser(description=description)
@@ -217,6 +214,8 @@ def parse_capture_args(description, output_dir):
     parser.add_argument("--output_dir", type=Path, default=output_dir)
     parser.add_argument("--frames", type=int, default=1, help="number of frames to capture")
     parser.add_argument("--interval", type=float, default=0.2, help="seconds between frames")
+    if configure is not None:
+        configure(parser)
 
     if "ipykernel" in sys.modules:  # to avoid kernel restart on argument changes
         return parser.parse_args([])
@@ -525,6 +524,61 @@ def plot_occupation_transfer(frame_init, frame_final, occ_mat_init, occ_mat_fina
     ax[1, 1].set_title("Final vs target")
     plt.tight_layout()
     plt.show()
+
+
+def plot_sorting_camera_frames(frame_init, frame_final, occ_mat_init, occ_mat_final, save_path=None):
+    """Plot captured camera frames + classified occupancy, before and after a sort.
+
+    Mirrors `plot_occupation_transfer`'s layout (raw frame next to its classified occupancy
+    matrix) but for both ends of the sort. Unlike occupation-transfer, atom sorting's target
+    lives on the tweezer-frequency grid (see `readout_analysis.plot_atom_sorting_results`),
+    not the camera pixel grid, so there is no fixed `DataConfig` target overlay here.
+    """
+    import numpy as np
+
+    grid_shape = (DataConfig["grid_rows"], DataConfig["grid_cols"])
+    occ_mat_init = np.asarray(occ_mat_init).reshape(grid_shape)
+    occ_mat_final = np.asarray(occ_mat_final).reshape(grid_shape)
+
+    fig, ax = plt.subplots(nrows=2, ncols=2)
+    ax[0, 0].imshow(frame_init, cmap="binary_r")
+    ax[0, 0].set_title("Initial captured frame")
+    ax[0, 1].pcolormesh(occ_mat_init, cmap="binary_r", edgecolors="gray", linewidth=0.5, vmin=0, vmax=1)
+    ax[0, 1].invert_yaxis()
+    ax[0, 1].set_aspect("equal")
+    ax[0, 1].set_title("Initial classified occupation")
+    ax[1, 0].imshow(frame_final, cmap="binary_r")
+    ax[1, 0].set_title("Final captured frame")
+    ax[1, 1].pcolormesh(occ_mat_final, cmap="binary_r", edgecolors="gray", linewidth=0.5, vmin=0, vmax=1)
+    ax[1, 1].invert_yaxis()
+    ax[1, 1].set_aspect("equal")
+    ax[1, 1].set_title("Final classified occupation")
+    plt.tight_layout()
+    if save_path is not None:
+        fig.savefig(str(save_path), dpi=150)
+        print(f"Saved camera before/after figure to {save_path}")
+    plt.show()
+
+
+def get_raw_qm_job(
+    quarc_job: quarc.Job,
+    module_name: str,
+    target: quarc._targets.NamedQmTarget,
+):
+    """The underlying `qm.Job` behind a `quarc_job`'s deployed module.
+
+    Needed whenever post-run analysis uses the plain `qm-qua` SDK directly (ADC/result-handle
+    helpers in `readout_analysis.py`, `amplitude_calibration.check_tweezer_computation_latency`)
+    instead of `fetch_job_result`'s narrower "just these streams" fetch.
+    """
+    import re
+
+    from qm import QuantumMachinesManager
+
+    match = re.search(r"Job id:\s*(\S+)", quarc_job.logs()[module_name])
+    job_id = match.group(1)
+    qmm = QuantumMachinesManager(host=target.host, cluster_name=target.cluster_name)
+    return qmm.get_job(job_id)
 
 
 def fetch_job_result(

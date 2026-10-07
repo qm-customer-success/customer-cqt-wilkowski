@@ -2,7 +2,7 @@
 name = "app"
 version = "0.1.0"
 requires-python = ">=3.11,<3.15"
-dependencies = ["quarc", "quarc-observe"]
+dependencies = ["quarc", "quarc-observe", "qm-qua>=1.4.1", "qualang-tools>=0.22.0", "tqdm>=4.70.0"]
 
 [tool.uv]
 prerelease = "allow"
