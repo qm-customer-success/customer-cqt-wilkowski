@@ -6,15 +6,16 @@ import sys
 import quarc
 from quarc_observe import (
     ConditionalLoadConfig,
+    MatchedFilterConfig,
     Observe,
     ObserveModuleConfig,
     ThresholdConfig,
 )
 from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
-
 from shared import (
     CURRENT_DIR,
     DataConfig,
+    calibration_patch_size,
     camera_config,
     capture_frames_async,
     classify_frames,
@@ -27,11 +28,11 @@ from shared import (
 )
 
 args = parse_capture_args(__doc__, default_output_dir(__file__))
-# args = parse_capture_args(
-#     __doc__,
-#     default_output_dir(__file__),
-#     configure=lambda parser: parser.set_defaults(opx="cs", opc="opc-3"),
-# )
+args = parse_capture_args(
+    __doc__,
+    default_output_dir(__file__),
+    configure=lambda parser: parser.set_defaults(opx="cs", opc="opc-3"),
+)
 
 root = CURRENT_DIR
 args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -42,7 +43,9 @@ quarc.build(root)
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / ".quarc" / "build"))
 
-classifier_cfg = ThresholdConfig(calibration_dir=DataConfig["calibration_bundle_dir"])
+# classifier_cfg = ThresholdConfig(calibration_dir=DataConfig["calibration_bundle_dir"])
+patch_size = calibration_patch_size(DataConfig["calibration_bundle_dir"])
+classifier_cfg = MatchedFilterConfig(calibration_dir=DataConfig["calibration_bundle_dir"], patch_size=patch_size)
 observe = quarc.module(
     Observe,
     target=args.opc,

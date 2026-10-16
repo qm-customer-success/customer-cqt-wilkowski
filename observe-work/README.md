@@ -41,7 +41,7 @@ quarc target list
 
 ## Script order
 
-Camera scripts take an optional camera name, `mock` (default) or `teledyne`, plus `--opc` and `--opx`. Figures and frames for a run go to `data_local/YYYYMMDD/HHMMSS_<script>/`. Classifier calibration frames and the bundle stay under `classical/data` and `~/observe/data/calibration_bundle`.
+Camera scripts take an optional camera name, `mock` (default) or `teledyne`, plus `--opc` and `--opx`. Figures and frames for a run go to `data_local/YYYYMMDD/HHMMSS_<script>/`. Classifier calibration frames and the bundle stay under `classical/data`, and `DATA_CONFIG.json` records them as `classical/data/...` paths relative to this directory.
 
 1. `00c_setup_data_config.py` writes the grid, target occupation, and column/row intermediate frequencies into `configuration/DATA_CONFIG.json`.
 2. `00a_generate_synthetic_frame.py` builds a fake fluorescence image when no camera frames are available. `01a_capture_camera_frame.py` grabs real frames.

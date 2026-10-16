@@ -4,7 +4,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from shared import DataConfig, plot_frame
+from shared import CURRENT_DIR, DataConfig, plot_frame
 
 
 def generate_atom_frame(
@@ -176,7 +176,7 @@ def radial_warp(coords, k=2e-5):
 GRID_ROWS = 8
 GRID_COLS = 10
 RADIAL_DISTORTION_K = 0  # not supported by the current classifier
-FRAMES = 50
+FRAMES = 20
 IMAGE_H = 256
 IMAGE_W = 256
 
@@ -190,7 +190,8 @@ frame, occupancy, coords = generate_atom_frame(
 plot_frame(frame)
 
 # %%
-DATA_DIR = Path(f"~/observe/data/synthetic_{GRID_ROWS}x{GRID_COLS}_k{RADIAL_DISTORTION_K:.2e}").expanduser()
+FRAMES_DIR = Path("classical/data") / f"synthetic_{GRID_ROWS}x{GRID_COLS}_k{RADIAL_DISTORTION_K:.2e}"
+DATA_DIR = CURRENT_DIR / FRAMES_DIR
 GENERATE_NEW_DATA = True
 if DATA_DIR.exists():
     GENERATE_NEW_DATA = input(f"Replace existing data in {DATA_DIR}? (y/n)").lower() == "y"
@@ -208,14 +209,16 @@ if GENERATE_NEW_DATA:
             n=GRID_COLS,
             warp=lambda xy: radial_warp(xy, k=RADIAL_DISTORTION_K),
         )
-        np.save(DATA_DIR / f"frame_{i:03d}.npy", frame)
+        frame.astype(np.uint16).ravel().tofile(DATA_DIR / f"frame_{i:03d}.raw")
         np.save(DATA_DIR / f"labels/occupancy_{i:03d}.npy", occupancy)
         np.save(DATA_DIR / f"labels/coords_{i:03d}.npy", coords)
         plot_frame(frame, save_path=DATA_DIR / f"frame_{i:03d}.png")
         print(f"Generating frame {i + 1:03d} of {FRAMES}")
 
-DataConfig["calibration_frames_dir"] = str(DATA_DIR)
+DataConfig["calibration_frames_dir"] = str(FRAMES_DIR)
 DataConfig["grid_rows"] = GRID_ROWS
 DataConfig["grid_cols"] = GRID_COLS
+DataConfig["frame_height"] = IMAGE_H
+DataConfig["frame_width"] = IMAGE_W
 DataConfig.save()
 # %%

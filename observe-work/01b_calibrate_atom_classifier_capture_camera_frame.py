@@ -1,6 +1,7 @@
 # %%
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import matplotlib
@@ -22,7 +23,7 @@ TRAIN_FRAC = 0.7
 RNG_SEED = 42
 REFERENCE_FRAME_IDX = 0
 USE_CROPPED_REFERENCE = False
-OUTPUT_DIR = Path("~/observe/data/calibration_bundle").expanduser()
+OUTPUT_DIR = Path("classical/data/calibration_bundle")
 
 
 # Calibration frames stay under classical/data with the bundle.
@@ -50,7 +51,7 @@ calibrate_atom_classifier(
 
 if input("Accept calibration bundle? (y/n)").lower() == "y":
     DataConfig["calibration_bundle_dir"] = str(OUTPUT_DIR)
-    DataConfig["calibration_frames_dir"] = str(args.output_dir)
+    DataConfig["calibration_frames_dir"] = os.path.relpath(args.output_dir, CURRENT_DIR)
     DataConfig.save()
     print("Accepted")
 else:

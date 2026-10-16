@@ -21,6 +21,7 @@ from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
 from shared import (
     CURRENT_DIR,
     DataConfig,
+    calibration_patch_size,
     camera_config,
     capture_frames_async,
     classify_frames,
@@ -86,7 +87,9 @@ x_amp_calibration, y_amp_calibration = SortingExperiment.load_amp_calibration()
 print("Atom target matrix:")
 print_2d(plan.atom_target_list)
 
-classifier_cfg = ThresholdConfig(calibration_dir=DataConfig["calibration_bundle_dir"])
+# classifier_cfg = ThresholdConfig(calibration_dir=DataConfig["calibration_bundle_dir"])
+patch_size = calibration_patch_size(DataConfig["calibration_bundle_dir"])
+classifier_cfg = MatchedFilterConfig(calibration_dir=DataConfig["calibration_bundle_dir"], patch_size=patch_size)
 observe = quarc.module(
     Observe,
     target=args.opc,

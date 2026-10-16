@@ -37,21 +37,15 @@ def calibrate_atom_classifier(
     from quarc_observe.calibration.visualization import plot_atom_grid, plot_validation_summary
 
     if output_dir is None:
-        output_dir = Path("~/observe/data/calibration_bundle").expanduser()
-    else:
-        output_dir = Path(output_dir).expanduser()
+        output_dir = "classical/data/calibration_bundle"
+    output_dir = CURRENT_DIR / Path(output_dir).expanduser()
 
-    img_path = Path(image_dir)
-    files = sorted(img_path.glob("*.npy")) or sorted(img_path.glob("*.raw"))
+    img_path = CURRENT_DIR / Path(image_dir).expanduser()
+    files = sorted(img_path.glob("*.raw")) or sorted(img_path.glob("*.npy"))
     if not files:
         raise FileNotFoundError(f"No .npy or .raw files in {img_path}")
     print(f"Found {len(files)} image files in {img_path}")
-    frames = []
-    for f in files[:max_images]:
-        if f.suffix == ".npy":
-            frames.append(np.load(str(f)))
-        else:
-            frames.append(np.fromfile(str(f), dtype=np.uint16))
+    frames = [load_frame(f) for f in files[:max_images]]
     data = np.stack(frames)[:, np.newaxis, :, :] if frames[0].ndim == 2 else np.stack(frames)
     print(f"  Loaded {data.shape[0]} frames, shape per frame: {data.shape[2:]}")
     data_avg = data.mean(axis=(0, 1))
@@ -59,16 +53,40 @@ def calibrate_atom_classifier(
 
     all_positions = find_atom_positions(data_avg)
     image_center = np.array([data_avg.shape[0] / 2, data_avg.shape[1] / 2])
-    a_row, a_col = compute_lattice_vectors(all_positions, image_center, nn_min_dist=1.0, nn_max_dist=100.0)
-    spacing = int(round(np.linalg.norm(a_row)))
+    a_row, a_col = compute_lattice_vectors(all_positions, image_center, nn_min_dist=10.0, nn_max_dist=100.0)
     print(f"Detected {len(all_positions)} atoms")
-    print(f"Lattice: a_row={a_row}, a_col={a_col}, spacing={spacing} px")
+    print(f"Lattice: a_row={a_row}, a_col={a_col}")
 
-    atom_positions = all_positions
-    # atom_positions = select_grid(
-    #     all_positions, image_center, a_row, a_col,
-    #     n_rows=grid_rows, n_cols=grid_cols, match_tolerance=10.0,
-    # )
+    # compute_lattice_vectors can return the column step as a_row.
+    a_row = np.asarray(a_row, dtype=float)
+    a_col = np.asarray(a_col, dtype=float)
+    if abs(a_row[1]) > abs(a_row[0]):
+        a_row, a_col = a_col, a_row
+    if a_row[0] < 0:
+        a_row = -a_row
+    if a_col[1] < 0:
+        a_col = -a_col
+    spacing = int(round(0.5 * (np.linalg.norm(a_row) + np.linalg.norm(a_col))))
+    print(f"Oriented lattice: a_row={a_row}, a_col={a_col}, spacing={spacing} px")
+
+    if grid_rows and grid_cols:
+        # Index (0, 0) is -n//2, so an even axis is anchored one half-step low.
+        anchor = np.array(image_center, dtype=float)
+        if grid_rows % 2 == 0:
+            anchor = anchor + 0.5 * a_row
+        if grid_cols % 2 == 0:
+            anchor = anchor + 0.5 * a_col
+        atom_positions = select_grid(
+            all_positions,
+            anchor,
+            a_row,
+            a_col,
+            n_rows=grid_rows,
+            n_cols=grid_cols,
+        )
+        print(f"Selected {len(atom_positions)} atoms in a {grid_rows}x{grid_cols} grid")
+    else:
+        atom_positions = all_positions
 
     row_min, row_max, col_min, col_max, local_positions = crop_to_grid(atom_positions)
     print(f"Crop: [{row_min}:{row_max}, {col_min}:{col_max}] = {row_max - row_min}x{col_max - col_min} px")
@@ -189,12 +207,7 @@ def default_output_dir(file) -> Path:
     from datetime import datetime
 
     now = datetime.now()
-    return (
-        CURRENT_DIR
-        / "data_local"
-        / now.strftime("%Y%m%d")
-        / f"{now.strftime('%H%M%S')}_{Path(file).stem}"
-    )
+    return CURRENT_DIR / "data_local" / now.strftime("%Y%m%d") / f"{now.strftime('%H%M%S')}_{Path(file).stem}"
 
 
 def parse_capture_args(description, output_dir, configure=None):
@@ -233,17 +246,19 @@ def camera_config(name: str):
     if name == "teledyne":
         return TeledyneCameraConfig(**TeledyneConfig)
     elif name == "mock":
-        frame_path = Path(DataConfig["calibration_frames_dir"])
-        frame_files = list(frame_path.glob("*.npy"))
+        frame_dir = Path(DataConfig["calibration_frames_dir"])
+        frame_path = CURRENT_DIR / frame_dir
+        frame_files = sorted(frame_path.glob("*.raw")) or sorted(frame_path.glob("*.npy"))
         frame_file = random.choice(frame_files)
-        frame = np.load(frame_file)
+        frame = load_frame(frame_file)
         raw_file = frame_file.with_suffix(".raw")
-        frame.astype(np.uint16).tofile(raw_file)
-        print(f"Saving frame to {raw_file}")
+        if frame_file.suffix != ".raw":
+            np.ascontiguousarray(frame, dtype=np.uint16).ravel().tofile(raw_file)
+            print(f"Saving frame to {raw_file}")
         return MockCameraConfig(
             width=frame.shape[1],
             height=frame.shape[0],
-            image_path=str(raw_file),
+            image_path=str(frame_dir / raw_file.name),
         )
     elif name == "mock_remote":
         return MockCameraConfig(image_path=DEPLOY_REFERENCE_IMAGE)
@@ -412,6 +427,23 @@ def capture_frames(camera, target, n_frames=1, interval=0.2, root=None):
     return stacked[0] if n_frames == 1 else stacked
 
 
+def calibration_patch_size(calibration_dir):
+    """``patch_size`` recorded in a bundle's ``manifest.json``.
+
+    ``MatchedFilterConfig``/``ThresholdConfig`` default to ``patch_size=8``
+    (the committed reference bundle's patch size) when it is not passed
+    explicitly, which silently mismatches any bundle calibrated with a
+    different lattice spacing and makes Observe reject its own files at
+    startup with a calibration-file-size error.
+    """
+    import json
+
+    manifest_path = CURRENT_DIR / Path(calibration_dir) / "manifest.json"
+    with open(manifest_path) as f:
+        manifest = json.load(f)
+    return int(manifest["geometry"]["patch_size"])
+
+
 def classify_frames(frames, classifier_dir):
     """Per-atom occupancy for each frame in `frames`.
 
@@ -421,21 +453,53 @@ def classify_frames(frames, classifier_dir):
     from quarc_observe.calibration import CalibrationBundle
     from quarc_observe.calibration.classifiers import classify_frame_threshold
 
-    bundle = CalibrationBundle.load(classifier_dir)
+    bundle = CalibrationBundle.load(CURRENT_DIR / classifier_dir)
     occupancies = np.stack([classify_frame_threshold(frame, bundle) for frame in _frame_list(frames)])
     return occupancies[0] if np.asarray(frames).ndim == 2 else occupancies
 
 
+def load_frame(path):
+    """Load one camera frame as ``(height, width)``.
+
+    ``.npy`` is the array itself. ``.raw`` is that array flattened, ``uint16``,
+    reshaped with ``frame_height`` and ``frame_width`` from ``DATA_CONFIG.json``.
+    """
+    import numpy as np
+
+    path = Path(path)
+    if path.suffix == ".npy":
+        frame = np.load(path)
+    elif path.suffix == ".raw":
+        frame = np.fromfile(path, dtype=np.uint16)
+    else:
+        raise ValueError(f"expected a .npy or .raw frame, got {path}")
+    if frame.ndim == 1:
+        height = int(DataConfig["frame_height"])
+        width = int(DataConfig["frame_width"])
+        if frame.size != height * width:
+            raise ValueError(f"{path} has {frame.size} pixels, DATA_CONFIG frame is {height}x{width}")
+        frame = frame.reshape(height, width)
+    return frame
+
+
 def save_frames(frames, output_dir):
-    """Write each frame as `frame_XXXX.npy` under `output_dir` and return that directory."""
+    """Write each frame as a flat ``uint16`` ``frame_XXXX.raw``.
+
+    Records ``frame_height`` and ``frame_width`` in ``DATA_CONFIG.json``.
+    """
     import numpy as np
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    for i, frame in enumerate(_frame_list(frames), start=1):
-        path = output_dir / f"frame_{i:04d}.npy"
-        np.save(path, frame)
-        print(f"Saved frame {i:04d} to {path}")
+    frame_list = _frame_list(frames)
+    for i, frame in enumerate(frame_list, start=1):
+        raw_path = output_dir / f"frame_{i:04d}.raw"
+        np.ascontiguousarray(frame, dtype=np.uint16).ravel().tofile(raw_path)
+        print(f"Saved frame {i:04d} to {raw_path}")
+    height, width = np.asarray(frame_list[0]).shape
+    DataConfig["frame_height"] = int(height)
+    DataConfig["frame_width"] = int(width)
+    DataConfig.save()
     return output_dir
 
 
@@ -461,7 +525,7 @@ def plot_frames(frames, output_dir=None, occupancies=None, classifier_dir=None, 
         from quarc_observe.calibration import CalibrationBundle
         from quarc_observe.calibration.visualization import plot_occupancy_overlay
 
-        bundle = CalibrationBundle.load(classifier_dir)
+        bundle = CalibrationBundle.load(CURRENT_DIR / classifier_dir)
 
     if output_dir is not None:
         output_dir = Path(output_dir)
