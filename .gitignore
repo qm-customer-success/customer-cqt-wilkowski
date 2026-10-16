@@ -10,6 +10,7 @@ __pycache__/
 # Distribution / packaging
 .Python
 build/
+.build/
 develop-eggs/
 dist/
 downloads/
@@ -222,3 +223,4 @@ __marimo__/
 
 adapted_from_Yaqumo ST_24Feb2026
 customer*
+data_local
