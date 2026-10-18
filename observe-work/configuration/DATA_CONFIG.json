@@ -98,9 +98,11 @@
         ]
     ],
     "calibration_bundle_dir": "classical/data/calibration_bundle",
-    "calibration_frames_dir": "classical/data/synthetic_8x10_k0.00e+00",
-    "grid_cols": 10,
-    "grid_rows": 8,
+    "calibration_frames_dir": "classical/data/synthetic_11x11_k0.00e+00",
+    "frame_height": 256,
+    "frame_width": 256,
+    "grid_cols": 11,
+    "grid_rows": 11,
     "tweezer_column_location": [
         80000000,
         84444444,

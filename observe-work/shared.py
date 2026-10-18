@@ -6,7 +6,6 @@ from typing import Collection
 import matplotlib.pyplot as plt
 import numpy as np
 import quarc
-
 from configuration import DataConfig, TeledyneConfig
 
 CURRENT_DIR = Path(__file__).parent
@@ -298,8 +297,6 @@ def camera_config(name: str):
     if name == "teledyne":
         return TeledyneCameraConfig(**TeledyneConfig)
     elif name == "mock":
-        import random
-
         frame_dir = Path(DataConfig["calibration_frames_dir"])
         frames, frame_paths = load_frame_from_dir(frame_dir, max_n_frames=1, return_path=True, randomized=True)
         frame = frames[0]
@@ -507,26 +504,43 @@ def classify_frames(frames, classifier_dir):
     return occupancies[0] if np.asarray(frames).ndim == 2 else occupancies
 
 
+def _load_npy_frame(path):
+    return np.load(path).astype(np.uint16)
+
+
+def _load_raw_frame(path):
+    return np.fromfile(path, dtype=np.uint16)
+
+
+def _load_tiff_frame(path):
+    from PIL import Image
+
+    return np.array(Image.open(path)).astype(np.uint16)
+
+
+# The only list of frame formats. ``load_frame`` dispatches on these keys, and
+# ``load_frame_from_dir`` accepts a file only when its suffix is one of them.
+FRAME_LOADERS = {
+    ".npy": _load_npy_frame,
+    ".raw": _load_raw_frame,
+    ".tiff": _load_tiff_frame,
+}
+
+
 def load_frame(path):
     """Load one camera frame as ``(height, width)``.
 
     ``.npy`` is the array itself. ``.raw`` is that array flattened, ``uint16``,
     reshaped with ``frame_height`` and ``frame_width`` from ``DATA_CONFIG.json``.
+    ``.tiff`` is read with Pillow and cast to ``uint16``.
     """
 
     path = Path(path)
-    if path.suffix == ".npy":
-        frame = np.load(path).astype(np.uint16)
-    elif path.suffix == ".raw":
-        frame = np.fromfile(path, dtype=np.uint16)
-        # frame = frame.reshape(DataConfig["frame_height"], DataConfig["frame_width"])
-    elif path.suffix == ".tiff":
-        from PIL import Image
-
-        frame = Image.open(path)
-        frame = np.array(frame).astype(np.uint16)
-    else:
-        raise ValueError(f"expected a .npy or .raw frame, got {path}")
+    loader = FRAME_LOADERS.get(path.suffix)
+    if loader is None:
+        extensions = ", ".join(FRAME_LOADERS)
+        raise ValueError(f"expected a frame with extension {extensions}, got {path}")
+    frame = loader(path)
     if frame.ndim == 1:
         height = int(DataConfig["frame_height"])
         width = int(DataConfig["frame_width"])
@@ -547,17 +561,14 @@ def load_frame_from_dir(frame_dir, max_n_frames=100, return_path=False, randomiz
     frame_list = []
     frame_path_list = []
     frame_dir = Path(frame_dir)
-    frame_files = sorted(frame_dir.glob("*.*"))
+    frame_files = [file for file in frame_dir.glob("*.*") if file.suffix in FRAME_LOADERS]
+    print(frame_files, "this")
     if randomized:
-        frame_files = random.shuffle(frame_files)
+        random.shuffle(frame_files)
     for file in frame_files[:max_n_frames]:
-        try:
-            frame = load_frame(frame_dir / file)
-            frame_list.append(frame)
-            frame_path_list.append(frame_dir / file)
-        except Exception as e:
-            # print(f"Error loading frame {file}: {e}")
-            continue
+        frame = load_frame(file)
+        frame_list.append(frame)
+        frame_path_list.append(file)
 
     print(f"Loaded {len(frame_list)} frames from {frame_dir}")
     if return_path:

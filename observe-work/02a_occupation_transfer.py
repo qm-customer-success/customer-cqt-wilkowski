@@ -31,17 +31,19 @@ args = parse_capture_args(__doc__, default_output_dir(__file__))
 args = parse_capture_args(
     __doc__,
     default_output_dir(__file__),
-    # configure=lambda parser: parser.set_defaults(opx="cs", opc="opc-3"),
 )
 
 root = CURRENT_DIR
 args.output_dir.mkdir(parents=True, exist_ok=True)
 
-from app.impl.readout_experiment import ReadoutExperiment
-
+# `quarc.build` only lowers contracts already registered, and `app.impl.*` imports the
+# `generated.*` it writes, so register `app`, build, then import the implementation.
+quarc.discover("app")
 quarc.build(root)
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / ".quarc" / "build"))
+
+from app.impl.readout_experiment import ReadoutExperiment
 
 # classifier_cfg = ThresholdConfig(calibration_dir=DataConfig["calibration_bundle_dir"])
 patch_size = calibration_patch_size(DataConfig["calibration_bundle_dir"])
