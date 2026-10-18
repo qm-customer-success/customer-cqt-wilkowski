@@ -31,15 +31,21 @@ CONTROLLER = "con1"
 # LF FEM — Ext Trig 2, tweezers           #
 ###########################################
 
-LF_FEM_SLOT = 5
+LF_FEM_SLOT = 1
 LF_FEM_X_OUTPUT_PORT = 1
 LF_FEM_Y_OUTPUT_PORT = 8
 LF_FEM_DETECTOR_INPUT_PORT = 1
 # Cable LOOPBACK_TRIGGER_DIGITAL_OUTPUT to Ext Trig 2 when --loopback-trigger
 # is set. The pulse is a digital waveform on that output.
-LOOPBACK_TRIGGER_DIGITAL_OUTPUT = 2
+LOOPBACK_TRIGGER_DIGITAL_OUTPUT = 4
 LOOPBACK_TRIGGER_LENGTH = 16  # ns
 LOOPBACK_TRIGGER_ELEMENT = "loopback_trigger"
+# Dedicated TTL lines, each on its own digital output port -- not shared with
+# the loopback test pin or any analog line.
+IMAGING_TRIGGER_DIGITAL_OUTPUT = 3
+IMAGING_TRIGGER_LENGTH = 16  # ns
+ARTIQ_TRIGGER_DIGITAL_OUTPUT = 2
+ARTIQ_TRIGGER_LENGTH = 16000  # ns
 
 LF_SAMPLING_RATE = 1e9
 
@@ -182,7 +188,11 @@ def _build_controller_config():
     _lf_output(lf_fem, LF_FEM_X_OUTPUT_PORT, shareable=True)
     _lf_output(lf_fem, LF_FEM_Y_OUTPUT_PORT)
     _lf_input(lf_fem, LF_FEM_DETECTOR_INPUT_PORT)
-    lf_fem["digital_outputs"] = {LOOPBACK_TRIGGER_DIGITAL_OUTPUT: {}}
+    lf_fem["digital_outputs"] = {
+        LOOPBACK_TRIGGER_DIGITAL_OUTPUT: {},
+        IMAGING_TRIGGER_DIGITAL_OUTPUT: {},
+        ARTIQ_TRIGGER_DIGITAL_OUTPUT: {},
+    }
     return {"controllers": {con: {"type": "opx1000", "fems": fems} for con, fems in controllers.items()}}
 
 
@@ -190,7 +200,7 @@ controller_config = _build_controller_config()
 
 
 def _blackman(duration, v_start, v_end):
-    time_vector = np.arange(int(duration), dtype=float)
+    time_vector = np.arange(int(duration), dtype = float)
     return v_start + (
         time_vector / duration
         - (25 / (42 * np.pi)) * np.sin(2 * np.pi * time_vector / duration)
@@ -248,6 +258,32 @@ _elements["detector"] = {
     "outputs": {"out1": (DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)},
     "time_of_flight": 28,
     "smearing": 0,
+    # 15 tweezer cores + detector + ARTIQ trigger overflow the FEM's cores; the TTL elements share this one.
+    "core": "trig_core",
+}
+
+# Pure TTL, own dedicated port -- not shared with the loopback test pin or any analog line.
+_elements["imaging_trigger"] = {
+    "digitalInputs": {
+        "trig": {
+            "port": (CONTROLLER, LF_FEM_SLOT, IMAGING_TRIGGER_DIGITAL_OUTPUT),
+            "delay": 0,
+            "buffer": 0,
+        }
+    },
+    "operations": {"pulse": "imaging_trigger_pulse"},
+    "core": "trig_core",
+}
+_elements["artiq_trigger"] = {
+    "digitalInputs": {
+        "trig": {
+            "port": (CONTROLLER, LF_FEM_SLOT, ARTIQ_TRIGGER_DIGITAL_OUTPUT),
+            "delay": 0,
+            "buffer": 0,
+        }
+    },
+    "operations": {"pulse": "artiq_trigger_pulse"},
+    "core": "trig_core",
 }
 
 # Use the larger of the two min amplitudes for waveform definitions.
@@ -290,6 +326,16 @@ config = controller_config | {
                 "constant": "constant_weights",
             },
         },
+        "imaging_trigger_pulse": {
+            "operation": "control",
+            "length": IMAGING_TRIGGER_LENGTH,
+            "digital_marker": "imaging_trigger_marker",
+        },
+        "artiq_trigger_pulse": {
+            "operation": "control",
+            "length": ARTIQ_TRIGGER_LENGTH,
+            "digital_marker": "artiq_trigger_marker",
+        },
     },
     "waveforms": {
         "const_wf": {"type": "constant", "sample": _wf_amplitude},
@@ -307,6 +353,8 @@ config = controller_config | {
     },
     "digital_waveforms": {
         LOOPBACK_TRIGGER_ELEMENT: {"samples": [(1, 0)]},
+        "imaging_trigger_marker": {"samples": [(1, 0)]},
+        "artiq_trigger_marker": {"samples": [(0, 8000), (1, 8000)]},
         # ADC traces are stored as zeros unless the measurement pulse names a marker.
         "ON": {"samples": [(1, 0)]},
     },

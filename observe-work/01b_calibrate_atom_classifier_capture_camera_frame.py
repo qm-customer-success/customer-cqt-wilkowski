@@ -23,7 +23,7 @@ TRAIN_FRAC = 0.7
 RNG_SEED = 42
 REFERENCE_FRAME_IDX = 0
 USE_CROPPED_REFERENCE = False
-OUTPUT_DIR = Path("classical/data/calibration_bundle")
+OUTPUT_DIR = Path("classical/data/calibration_bundle_test")
 
 
 # Calibration frames stay under classical/data with the bundle.

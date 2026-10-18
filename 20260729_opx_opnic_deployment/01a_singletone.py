@@ -18,9 +18,12 @@ from qm.qua import *
 ###################
 print(f"{total_number_of_tweezers=}")
 with program() as PROG:
-    update_frequency("col_AOD_1", 80e6)
     with infinite_loop_():
-        play("const", f"col_AOD_1")
+        # wait_for_trigger needs an element with an analog core; "trig_1"/"trig_2" are
+        # digital-marker-only and the QOP rejects them with an internal error, so we wait
+        # on "detector" instead and play the digital pulse on "trig_2".
+        wait_for_trigger("detector")  # wait for the external hardware trigger
+        play("trig", "trig_2")
 
 
 #####################################

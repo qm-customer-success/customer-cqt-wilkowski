@@ -1,8 +1,17 @@
 [project]
 name = "app"
 version = "0.1.0"
-requires-python = ">=3.11,<3.15"
-dependencies = ["quarc", "quarc-observe", "qm-qua>=1.4.1", "qualang-tools>=0.22.0", "tqdm>=4.70.0"]
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "quarc",
+    "quarc-observe",
+    "qm-qua>=1.4.1",
+    "qualang-tools>=0.22.0",
+    "tqdm>=4.70.0",
+    "quarc==2.0.0a25",
+    "pillow>=10.0.0",
+    "sipyco",
+]
 
 [tool.uv]
 prerelease = "allow"
@@ -15,6 +24,7 @@ prerelease = "allow"
 [tool.uv.sources]
 quarc-observe = { path = "../wheels/quarc_observe-2.0.0a5-cp314-cp314-linux_x86_64.whl" }
 quarc = { path = "../wheels/quarc-2.0.0rc5-cp314-cp314-linux_x86_64.whl" }
+sipyco = { git = "https://github.com/m-labs/sipyco" }
 
 # `quarc build` writes the generated base classes an impl/ subclasses to a hidden dir,
 # so `generated.*` has to be on the type-checker's search path for `self` to be typed.

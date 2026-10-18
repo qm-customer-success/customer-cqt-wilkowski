@@ -8,7 +8,7 @@ from qm.qua import *
 # ============================================================
 
 CON = "con1"
-FEM_SLOT = 5
+FEM_SLOT = 1
 
 HORIZONTAL_PORT = 1
 VERTICAL_PORT = 3
@@ -17,8 +17,8 @@ SAMPLING_RATE = int(2e9)
 MAX_AMPLITUDE = 0.499
 MAX_PERIOD_NS = 10_000
 
-number_of_horizontal_tweezers = 100
-number_of_vertical_tweezers = 100
+number_of_horizontal_tweezers = 10
+number_of_vertical_tweezers = 10
 
 
 # ============================================================

@@ -12,6 +12,7 @@ from quarc_observe import (
     ThresholdConfig,
 )
 from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
+
 from shared import (
     CURRENT_DIR,
     DataConfig,
@@ -28,24 +29,22 @@ from shared import (
 )
 
 args = parse_capture_args(__doc__, default_output_dir(__file__))
-args = parse_capture_args(
-    __doc__,
-    default_output_dir(__file__),
-    configure=lambda parser: parser.set_defaults(opx="cs", opc="opc-3"),
-)
+# args = parse_capture_args(
+#     __doc__,
+#     default_output_dir(__file__),
+#     configure=lambda parser: parser.set_defaults(opx="cs", opc="opc-3"),
+# )
 
 root = CURRENT_DIR
 args.output_dir.mkdir(parents=True, exist_ok=True)
 
-from app.impl.readout_experiment import ReadoutExperiment
+import app  # noqa: F401 — registers all contracts (app/modules/*) before build
 
 quarc.build(root)
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / ".quarc" / "build"))
 
-# classifier_cfg = ThresholdConfig(calibration_dir=DataConfig["calibration_bundle_dir"])
-patch_size = calibration_patch_size(DataConfig["calibration_bundle_dir"])
-classifier_cfg = MatchedFilterConfig(calibration_dir=DataConfig["calibration_bundle_dir"], patch_size=patch_size)
+classifier_cfg = ThresholdConfig(calibration_dir=DataConfig["calibration_bundle_dir"])
 observe = quarc.module(
     Observe,
     target=args.opc,
@@ -61,6 +60,7 @@ observe = quarc.module(
         capture_last_frame=True,
     ),
 )
+from app.impl.readout_experiment import ReadoutExperiment
 
 ReadoutExperiment.FULL_ARRAY_LEN = DataConfig["grid_cols"] * DataConfig["grid_rows"]
 experiment = quarc.module(ReadoutExperiment, observe=observe, target=args.opx)

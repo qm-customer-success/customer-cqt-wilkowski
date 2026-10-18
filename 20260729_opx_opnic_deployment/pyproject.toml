@@ -11,6 +11,9 @@ dependencies = [
     "cycler>=0.12.1",
     "scipy>=1.17.1",
     "ipykernel>=7.3.0",
+    "pyyaml>=6.0.3",
+    "requests>=2.34.2",
+    "sipyco",
 ]
 
 [project.optional-dependencies]
@@ -21,3 +24,6 @@ dependencies = [
 [tool.uv]
 # This is a collection of runnable scripts, not an installable package.
 package = false
+
+[tool.uv.sources]
+sipyco = { git = "https://github.com/m-labs/sipyco" }

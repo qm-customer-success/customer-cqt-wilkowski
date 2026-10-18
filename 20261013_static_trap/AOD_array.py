@@ -109,8 +109,8 @@ con_ips = {
     "CS_OAS": "172.16.33.116",
 }
 
-cluster_name = "CS_4"
-con_ip = con_ips[cluster_name]
+cluster_name = "Cluster_1"
+con_ip = "192.168.88.238"
 qmm = QuantumMachinesManager(host=con_ip, cluster_name=cluster_name)
 
 simulate = True

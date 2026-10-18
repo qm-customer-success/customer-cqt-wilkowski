@@ -35,6 +35,7 @@ class ReadoutExperiment(ReadoutExperimentBase):
     # the host's gRPC connection before frame 1 overwrites the slot — pulling a frame
     # remotely (not shm-local) measured ~30 s on hardware, so the gap needs margin over that.
     FRAME_GAP_CYCLES = 5_000_000_000  # ~20 s total — margin over the ~10 s observed pixel-pull time
+    
 
     def config(self) -> dict[str, Any]:
         return quarc.auto_config()

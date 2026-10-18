@@ -11,11 +11,13 @@ the same way `02a_occupation_transfer.py` brackets `ReadoutExperiment` with two 
 """
 
 import argparse
+import importlib
 import sys
+from pathlib import Path
 
 import numpy as np
 import quarc
-from quarc_observe import ConditionalLoadConfig, Observe, ObserveModuleConfig, ThresholdConfig
+from quarc_observe import ConditionalLoadConfig, MatchedFilterConfig, Observe, ObserveModuleConfig, ThresholdConfig
 from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
 
 from shared import (
@@ -45,16 +47,60 @@ def _sorting_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--trigger_mode",
         type=int,
-        choices=(0, 1, 2),
+        choices=(0, 1, 2, 3),
         default=0,
-        help="0: start immediately. 1: block on Ext Trig. 2: pulse the digital output cabled to Ext Trig.",
+        help="0: start immediately. 1: block on Ext Trig. 2: pulse the digital output cabled to "
+        "Ext Trig. 3: ARTIQ handshake (send 'go' on artiq_trigger, wait for ARTIQ's 'done').",
     )
+    parser.add_argument(
+        "--artiq-experiment",
+        default=None,
+        help="cqt-naa runner to trigger alongside the OPX job, e.g. "
+        "experiments/tof_tweezer/tof_tweezer_run.py (default: none)",
+    )
+
+
+CQT_NAA_ROOT = Path("/home/opxinterfacepc/Desktop/cqt-naa")
+
+
+def _start_artiq_sequence(runner_path) -> None:
+    """Run a cqt-naa ARTIQ experiment runner in-process -- imports its module and
+    calls its own `run()` directly, no subprocess, no separate interpreter.
+    `run()` submits with `wait=True` internally, so this call blocks until the
+    ARTIQ sequence actually finishes before returning.
+
+    Needs sipyco/pyyaml/requests importable in THIS process. pyyaml/requests
+    come from this project's own env; sipyco ships only with the Nix ARTIQ
+    install (not PyPI), so its site-packages dir is added to sys.path below.
+
+    Requires `artiq_session` already running in cqt-naa/controller/ARTIQ in a
+    separate terminal -- this only submits to that master's scheduler, it does
+    not start one.
+
+    Call this AFTER `job = quarc.run(experiment.run, ...)` has deployed the OPX,
+    not before and not from inside the QUA module -- the OPX needs to already be
+    running and parked at its own `wait_for_trigger` before ARTIQ can usefully be
+    kicked off, otherwise there is no real-time window where the two can actually
+    exchange trigger edges. See the conversation history.
+    """
+    runner_path = Path(runner_path)
+    sys.path.insert(0, str(runner_path.parent))
+    sys.path.insert(0, "/home/opxinterfacepc/.nix-profile/lib/python3.13/site-packages")
+
+    runner_module = importlib.import_module(runner_path.stem)
+    runner_module.run()
 
 
 args = parse_capture_args(__doc__, default_output_dir(__file__), configure=_sorting_args)
 
 root = CURRENT_DIR
 args.output_dir.mkdir(parents=True, exist_ok=True)
+
+import app  # noqa: F401 — registers all contracts (app/modules/*) before build
+
+quarc.build(root)
+sys.path.insert(0, str(root))
+sys.path.insert(0, str(root / ".quarc" / "build"))
 
 from app.impl.sorting_experiment import SortingExperiment
 
@@ -63,10 +109,6 @@ SortingExperiment.TRIGGER_MODE = args.trigger_mode
 SortingExperiment.ATOM_TARGET_LOCATION = DataConfig["atom_target_location"]
 SortingExperiment.TWEEZER_COLUMN_LOCATION = DataConfig["tweezer_column_location"]
 SortingExperiment.TWEEZER_ROW_LOCATION = DataConfig["tweezer_row_location"]
-
-quarc.build(root)
-sys.path.insert(0, str(root))
-sys.path.insert(0, str(root / ".quarc" / "build"))
 
 from amplitude_calibration import check_tweezer_computation_latency
 from configuration import all_tweezer_elements, segment_length, x_tweezer_max_amplitude
@@ -116,18 +158,28 @@ camera_fig_path = fig_dir / "camera_before_after.png"
 
 debug_path.write_text(quarc.render(experiment, root=root, debug=quarc.Debug(level=quarc.INFO, timing=True)))
 print(f"Saved QUA debug script to {debug_path}")
-
 # run() captures two frames (before + after the sort). One Observe, one deploy: the capture
 # runs on a background thread, concurrently with job.wait(), not ahead of it.
-# Mode 1 blocks on an external edge for as long as it takes. Leave the call unbounded
-# so interrupting the kernel is the cancel. Other modes finish on their own.
-waiting_for_external = args.trigger_mode == 1
+# Mode 3 blocks on ARTIQ's own edge for as long as it takes. Leave the call unbounded
+# so interrupting the kernel is the cancel. Other modes finish on their own (mode 1,
+# Ext Trig from unrelated equipment, now gets the fixed 180s ceiling too).
+waiting_for_external = args.trigger_mode == 3
+
 job = quarc.run(
     experiment.run,
     root=root,
     debug=quarc.Debug(level=quarc.INFO, timing=True),
-    timeouts=quarc.timeouts(unary_call=None if waiting_for_external else 120),
+    timeouts=quarc.timeouts(unary_call=None if waiting_for_external else 120)
 )
+
+# Only now is the OPX actually deployed and (with --trigger_mode 3) parked at its
+# own wait_for_trigger -- safe to kick off ARTIQ. Calling this any earlier (or from
+# inside the QUA module) fires it during program compilation, before the OPX exists
+# as a running thing at all, which is why it previously timed out waiting for a
+# trigger the OPX had no way to have sent yet.
+# if args.artiq_experiment:
+#     _start_artiq_sequence(CQT_NAA_ROOT / args.artiq_experiment)
+
 try:
     frames = capture_frames_async(job, count=2)
     # job.wait's timeout is a float ceiling. Mode 1 has no ceiling; interrupt to cancel.
