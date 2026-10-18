@@ -173,18 +173,22 @@ def radial_warp(coords, k=2e-5):
     )
 
 
-GRID_ROWS = 8
-GRID_COLS = 10
+GRID_ROWS = 11
+GRID_COLS = 11
 RADIAL_DISTORTION_K = 0  # not supported by the current classifier
 FRAMES = 20
 IMAGE_H = 256
 IMAGE_W = 256
+SPACING = 10
+SIGMA = 1.2
 
 # test frame
 frame, occupancy, coords = generate_atom_frame(
     m=GRID_ROWS,
     n=GRID_COLS,
     image_size=(IMAGE_H, IMAGE_W),
+    spacing=SPACING,
+    sigma=SIGMA,
     warp=lambda xy: radial_warp(xy, k=RADIAL_DISTORTION_K),
 )
 plot_frame(frame)

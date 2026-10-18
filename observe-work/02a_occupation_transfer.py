@@ -31,7 +31,7 @@ args = parse_capture_args(__doc__, default_output_dir(__file__))
 args = parse_capture_args(
     __doc__,
     default_output_dir(__file__),
-    configure=lambda parser: parser.set_defaults(opx="cs", opc="opc-3"),
+    # configure=lambda parser: parser.set_defaults(opx="cs", opc="opc-3"),
 )
 
 root = CURRENT_DIR

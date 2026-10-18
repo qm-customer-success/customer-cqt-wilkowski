@@ -1,12 +1,75 @@
+import os
 import sys
 from pathlib import Path
 from typing import Collection
 
 import matplotlib.pyplot as plt
+import numpy as np
 import quarc
+
 from configuration import DataConfig, TeledyneConfig
 
 CURRENT_DIR = Path(__file__).parent
+
+
+def select_grid(all_positions, image_center, a_row, a_col, *, n_rows, n_cols):
+    """Pick an ``n_rows × n_cols`` block in row-major order.
+
+    A site with no detected peak is filled from a line fit through the sites
+    that were found, so one dark site does not discard the rest of the grid.
+    """
+    query = np.array(image_center, dtype=float)
+    if n_rows % 2 == 0:
+        query = query + 0.5 * a_row
+    if n_cols % 2 == 0:
+        query = query + 0.5 * a_col
+    positions = np.asarray(all_positions, dtype=float)
+    origin = positions[int(np.argmin(np.linalg.norm(positions - query, axis=1)))]
+    basis = np.column_stack([np.asarray(a_row, float), np.asarray(a_col, float)])
+    offset = np.linalg.solve(basis, (positions - origin).T).T
+    lattice_ij = np.rint(offset).astype(int)
+    predicted = origin + lattice_ij @ basis.T
+    residual = np.linalg.norm(positions - predicted, axis=1)
+    spacing = 0.5 * (np.linalg.norm(basis[:, 0]) + np.linalg.norm(basis[:, 1]))
+    # A peak farther than this from its lattice site belongs to another cell.
+    keep = residual < 0.4 * spacing
+    sites = {}
+    for index in np.flatnonzero(keep):
+        key = (int(lattice_ij[index, 0]), int(lattice_ij[index, 1]))
+        if key not in sites or residual[index] < sites[key][0]:
+            sites[key] = (float(residual[index]), positions[index])
+
+    best = None
+    for row0 in range(-(n_rows - 1), 1):
+        for col0 in range(-(n_cols - 1), 1):
+            keys = [(row0 + row, col0 + col) for row in range(n_rows) for col in range(n_cols)]
+            score = sum(key in sites for key in keys)
+            center_ij = np.array([row0 + (n_rows - 1) / 2, col0 + (n_cols - 1) / 2])
+            rank = (score, -float(np.linalg.norm(center_ij)))
+            if best is None or rank > best[0]:
+                best = (rank, keys)
+    keys = best[1]
+
+    # The neighbor-average steps drift by a few pixels at the far side of the
+    # array. Refit them to the sites that were actually found.
+    found = np.array([key for key in keys if key in sites])
+    found_xy = np.array([sites[tuple(key)][1] for key in found])
+    design = np.column_stack([np.ones(len(found)), found])
+    row_coef, *_ = np.linalg.lstsq(design, found_xy[:, 0], rcond=None)
+    col_coef, *_ = np.linalg.lstsq(design, found_xy[:, 1], rcond=None)
+
+    chosen = []
+    n_missing = 0
+    for key in keys:
+        if key in sites:
+            chosen.append(sites[key][1])
+        else:
+            design_key = np.array([1.0, key[0], key[1]])
+            chosen.append(np.array([design_key @ row_coef, design_key @ col_coef]))
+            n_missing += 1
+    if n_missing:
+        print(f"  {n_missing} site(s) had no detection; using the fitted lattice coordinate")
+    return np.rint(np.vstack(chosen)).astype(np.int32)
 
 
 def calibrate_atom_classifier(
@@ -16,11 +79,10 @@ def calibrate_atom_classifier(
     max_images=200,
     train_frac=0.7,
     rng_seed=42,
-    reference_frame_idx=0,
+    reference_frame_idx=None,
     use_cropped_reference=False,
-    output_dir=None,
+    output_dir="classical/data/calibration_bundle",
 ):
-    import numpy as np
     from quarc_observe.calibration.bundle import CalibrationBundle, ValidationMetrics
     from quarc_observe.calibration.classifiers import (
         calibrate_matched_filter,
@@ -30,27 +92,17 @@ def calibrate_atom_classifier(
     from quarc_observe.calibration.detection import (
         compute_lattice_vectors,
         find_atom_positions,
-        select_grid,
     )
     from quarc_observe.calibration.labeling import label_atoms
     from quarc_observe.calibration.patches import crop_to_grid, extract_patches
     from quarc_observe.calibration.visualization import plot_atom_grid, plot_validation_summary
 
-    if output_dir is None:
-        output_dir = "classical/data/calibration_bundle"
-    output_dir = CURRENT_DIR / Path(output_dir).expanduser()
-
     img_path = CURRENT_DIR / Path(image_dir).expanduser()
-    files = sorted(img_path.glob("*.raw")) or sorted(img_path.glob("*.npy"))
-    if not files:
-        raise FileNotFoundError(f"No .npy or .raw files in {img_path}")
-    print(f"Found {len(files)} image files in {img_path}")
-    frames = [load_frame(f) for f in files[:max_images]]
+    frames = load_frame_from_dir(img_path, max_n_frames=max_images)
     data = np.stack(frames)[:, np.newaxis, :, :] if frames[0].ndim == 2 else np.stack(frames)
     print(f"  Loaded {data.shape[0]} frames, shape per frame: {data.shape[2:]}")
     data_avg = data.mean(axis=(0, 1))
     plot_frame(data_avg, title="Average frame")
-
     all_positions = find_atom_positions(data_avg)
     image_center = np.array([data_avg.shape[0] / 2, data_avg.shape[1] / 2])
     a_row, a_col = compute_lattice_vectors(all_positions, image_center, nn_min_dist=10.0, nn_max_dist=100.0)
@@ -67,18 +119,16 @@ def calibrate_atom_classifier(
     if a_col[1] < 0:
         a_col = -a_col
     spacing = int(round(0.5 * (np.linalg.norm(a_row) + np.linalg.norm(a_col))))
+    # extract_patches slices with round(center ± spacing/2). An odd spacing
+    # lands on .5 and comes back one pixel short.
+    if spacing % 2:
+        spacing += 1
     print(f"Oriented lattice: a_row={a_row}, a_col={a_col}, spacing={spacing} px")
 
     if grid_rows and grid_cols:
-        # Index (0, 0) is -n//2, so an even axis is anchored one half-step low.
-        anchor = np.array(image_center, dtype=float)
-        if grid_rows % 2 == 0:
-            anchor = anchor + 0.5 * a_row
-        if grid_cols % 2 == 0:
-            anchor = anchor + 0.5 * a_col
         atom_positions = select_grid(
             all_positions,
-            anchor,
+            image_center,
             a_row,
             a_col,
             n_rows=grid_rows,
@@ -118,7 +168,9 @@ def calibrate_atom_classifier(
     for name, acc in metrics.items():
         print(f"  {name}: {acc:.4f}")
 
-    if not (0 <= reference_frame_idx < n_images):
+    if reference_frame_idx is None:
+        reference_frame_idx = rng.choice(n_images)
+    elif not (0 <= reference_frame_idx < n_images):
         raise ValueError(f"reference_frame_idx={reference_frame_idx} out of range for n_images={n_images}")
 
     ref_frame = data[reference_frame_idx, 0].astype(np.float64)
@@ -170,15 +222,18 @@ def calibrate_atom_classifier(
     plt.show()
     print(bundle)
 
-    saved = bundle.save(output_dir)
-    print(f"Bundle saved to {saved}")
-    print(f"Files: {[f.name for f in saved.iterdir()]}")
+    if output_dir:
+        saved = bundle.save(output_dir)
+        print(f"Bundle saved to {saved}")
+        print(f"Files: {[f.name for f in saved.iterdir()]}")
 
-    loaded = CalibrationBundle.load(saved)
-    print(f"\nLoaded back: {loaded}")
-    assert loaded.n_atoms == bundle.n_atoms
-    assert loaded.has_matched_filter == bundle.has_matched_filter
-    print("Roundtrip OK")
+        loaded = CalibrationBundle.load(saved)
+        print(f"\nLoaded back: {loaded}")
+        assert loaded.n_atoms == bundle.n_atoms
+        assert loaded.has_matched_filter == bundle.has_matched_filter
+        print("Roundtrip OK")
+    else:
+        print("No output directory provided, skipping save and load")
 
     return bundle
 
@@ -236,9 +291,6 @@ def parse_capture_args(description, output_dir, configure=None):
 
 
 def camera_config(name: str):
-    import random
-
-    import numpy as np
     from quarc_observe import MockCameraConfig
     from quarc_observe import TeledyneConfig as TeledyneCameraConfig
     from quarc_observe.calibration import DEPLOY_REFERENCE_IMAGE
@@ -246,13 +298,14 @@ def camera_config(name: str):
     if name == "teledyne":
         return TeledyneCameraConfig(**TeledyneConfig)
     elif name == "mock":
+        import random
+
         frame_dir = Path(DataConfig["calibration_frames_dir"])
-        frame_path = CURRENT_DIR / frame_dir
-        frame_files = sorted(frame_path.glob("*.raw")) or sorted(frame_path.glob("*.npy"))
-        frame_file = random.choice(frame_files)
-        frame = load_frame(frame_file)
-        raw_file = frame_file.with_suffix(".raw")
-        if frame_file.suffix != ".raw":
+        frames, frame_paths = load_frame_from_dir(frame_dir, max_n_frames=1, return_path=True, randomized=True)
+        frame = frames[0]
+        frame_path = frame_paths[0]
+        raw_file = frame_path.with_suffix(".raw")
+        if not raw_file.exists():
             np.ascontiguousarray(frame, dtype=np.uint16).ravel().tofile(raw_file)
             print(f"Saving frame to {raw_file}")
         return MockCameraConfig(
@@ -377,8 +430,6 @@ def print_qua_timing(job, timeout: float = 10.0) -> None:
 
 
 def _frame_list(frames):
-    import numpy as np
-
     frames = np.asarray(frames)
     if frames.ndim == 2:
         return [frames]
@@ -394,7 +445,6 @@ def capture_frames(camera, target, n_frames=1, interval=0.2, root=None):
     """
     import time
 
-    import numpy as np
     import quarc
     from quarc_observe import MockClassifierConfig, NoOpPlannerConfig, Observe, ObserveModuleConfig
 
@@ -449,7 +499,6 @@ def classify_frames(frames, classifier_dir):
 
     One frame returns `(n_atoms,)`. A stack returns `(N, n_atoms)`.
     """
-    import numpy as np
     from quarc_observe.calibration import CalibrationBundle
     from quarc_observe.calibration.classifiers import classify_frame_threshold
 
@@ -464,13 +513,18 @@ def load_frame(path):
     ``.npy`` is the array itself. ``.raw`` is that array flattened, ``uint16``,
     reshaped with ``frame_height`` and ``frame_width`` from ``DATA_CONFIG.json``.
     """
-    import numpy as np
 
     path = Path(path)
     if path.suffix == ".npy":
-        frame = np.load(path)
+        frame = np.load(path).astype(np.uint16)
     elif path.suffix == ".raw":
         frame = np.fromfile(path, dtype=np.uint16)
+        # frame = frame.reshape(DataConfig["frame_height"], DataConfig["frame_width"])
+    elif path.suffix == ".tiff":
+        from PIL import Image
+
+        frame = Image.open(path)
+        frame = np.array(frame).astype(np.uint16)
     else:
         raise ValueError(f"expected a .npy or .raw frame, got {path}")
     if frame.ndim == 1:
@@ -482,13 +536,41 @@ def load_frame(path):
     return frame
 
 
+def load_frame_from_dir(frame_dir, max_n_frames=100, return_path=False, randomized=False):
+    """Load frames from a directory.
+
+    `dir` is the directory to load frames from.
+    `max_n_frames` is the maximum number of frames to load.
+    """
+    import random
+
+    frame_list = []
+    frame_path_list = []
+    frame_dir = Path(frame_dir)
+    frame_files = sorted(frame_dir.glob("*.*"))
+    if randomized:
+        frame_files = random.shuffle(frame_files)
+    for file in frame_files[:max_n_frames]:
+        try:
+            frame = load_frame(frame_dir / file)
+            frame_list.append(frame)
+            frame_path_list.append(frame_dir / file)
+        except Exception as e:
+            # print(f"Error loading frame {file}: {e}")
+            continue
+
+    print(f"Loaded {len(frame_list)} frames from {frame_dir}")
+    if return_path:
+        return frame_list, frame_path_list
+    else:
+        return frame_list
+
+
 def save_frames(frames, output_dir):
     """Write each frame as a flat ``uint16`` ``frame_XXXX.raw``.
 
     Records ``frame_height`` and ``frame_width`` in ``DATA_CONFIG.json``.
     """
-    import numpy as np
-
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     frame_list = _frame_list(frames)
@@ -509,8 +591,6 @@ def plot_frames(frames, output_dir=None, occupancies=None, classifier_dir=None, 
     Pass `output_dir` to write `observe_capture_XXXX.png`. Otherwise each figure is shown.
     `classifier_dir` loads the bundle the overlay draws atom positions from.
     """
-    import numpy as np
-
     frame_list = _frame_list(frames)
     if occupancies is None:
         occupancy_list = [None] * len(frame_list)
@@ -554,7 +634,6 @@ def plot_occupation_transfer(frame_init, frame_final, occ_mat_init, occ_mat_fina
     reshaped to `(DataConfig["grid_rows"], DataConfig["grid_cols"])`. The final occupancy
     is compared against `DataConfig["atom_target_location"]`.
     """
-    import numpy as np
     from matplotlib.colors import ListedColormap
 
     grid_shape = (DataConfig["grid_rows"], DataConfig["grid_cols"])
@@ -598,8 +677,6 @@ def plot_sorting_camera_frames(frame_init, frame_final, occ_mat_init, occ_mat_fi
     lives on the tweezer-frequency grid (see `readout_analysis.plot_atom_sorting_results`),
     not the camera pixel grid, so there is no fixed `DataConfig` target overlay here.
     """
-    import numpy as np
-
     grid_shape = (DataConfig["grid_rows"], DataConfig["grid_cols"])
     occ_mat_init = np.asarray(occ_mat_init).reshape(grid_shape)
     occ_mat_final = np.asarray(occ_mat_final).reshape(grid_shape)

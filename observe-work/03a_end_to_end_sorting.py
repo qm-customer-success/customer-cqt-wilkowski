@@ -15,7 +15,7 @@ import sys
 
 import numpy as np
 import quarc
-from quarc_observe import ConditionalLoadConfig, Observe, ObserveModuleConfig, ThresholdConfig
+from quarc_observe import ConditionalLoadConfig, MatchedFilterConfig, Observe, ObserveModuleConfig, ThresholdConfig
 from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
 
 from shared import (
@@ -35,7 +35,7 @@ from shared import (
 
 
 def _sorting_args(parser: argparse.ArgumentParser) -> None:
-    # parser.set_defaults(opx="cs", opc="opc-3")
+    parser.set_defaults(opx="cs", opc="opc-3")
     parser.add_argument(
         "--loopback_readout",
         action=argparse.BooleanOptionalAction,
