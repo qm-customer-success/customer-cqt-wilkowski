@@ -1,7 +1,7 @@
 {
     "software_trigger": true,
     "camera_index": 0,
-    "exposure_us": 1.0,
+    "exposure_us": 10000.0,
     "roi_rows": 252,
     "roi_cols": 512
 }

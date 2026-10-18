@@ -562,7 +562,7 @@ def load_frame_from_dir(frame_dir, max_n_frames=100, return_path=False, randomiz
     frame_path_list = []
     frame_dir = Path(frame_dir)
     frame_files = [file for file in frame_dir.glob("*.*") if file.suffix in FRAME_LOADERS]
-    print(frame_files, "this")
+
     if randomized:
         random.shuffle(frame_files)
     for file in frame_files[:max_n_frames]:
