@@ -27,6 +27,10 @@ class TofExperiment(TofExperimentBase):
     TWEEZER_ROW_LOCATION = None
 
     num_shots = yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["num_shots"]
+    # Calibration runs set these from the host script: a longer gap so each frame's
+    # pixels can be pulled before the next shot overwrites it, and no sort.
+    SHOT_GAP_CYCLES = int(200e6 / 4)   # 200 ms between shots (normal runs)
+    DO_SORT = True
 
     def config(self):
         from configuration import config
@@ -55,20 +59,27 @@ class TofExperiment(TofExperimentBase):
             frame_rotation_2pi(float(y_tweezer_phases[index]), element)
         wait(int(5e9 / 4), "artiq_trigger")
         with for_(self.n, 0, self.n < self.num_shots, self.n + 1):
-            play("pulse", "artiq_trigger")
+            qm_debug(INFO, "loop top n=", self.n)
             self.observe.arm()
-            # Ext Trig is FEM-wide; waiting on detector (shares trig_core with artiq_trigger) crashes the compiler.
+            qm_debug(INFO, "loop top n=", self.n)
+            play("pulse", "artiq_trigger")
+            qm_debug(INFO, "loop top n=", self.n)
             wait_for_trigger("y_tweezer_1")
+            qm_debug(INFO, "loop top n=", self.n)
             wait(5000, "y_tweezer_1")
             wait_for_trigger("y_tweezer_1")
+            qm_debug(INFO, "loop top n=", self.n)
+            align() 
             # wait() #camera latency wait, to be written here\
             h = self.observe.start_readout() 
-            # play("pulse", "imaging_trigger")
             assign(self.num_actions, h.result())
+            qm_debug(INFO, "loop top n=", self.n)
             self.populate_atom_locations()
-            self.sort_rows()  
+            if self.DO_SORT:
+                self.sort_rows()
+            qm_debug(INFO, "loop top n=", self.n)
             align()
-            wait(int(200e6 / 4), "artiq_trigger")
+            long_wait(self.SHOT_GAP_CYCLES, "artiq_trigger")   # a single wait() caps at ~8.6 s
             with stream_processing(): 
                 self.atom_location_stream.save_all("atom_location")
 
