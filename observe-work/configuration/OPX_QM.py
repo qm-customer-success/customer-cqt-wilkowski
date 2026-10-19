@@ -47,12 +47,11 @@ LF_SAMPLING_RATE = 1e9
 # Detector / readout #
 ######################
 
-DETECTOR_CON = CONTROLLER
 DETECTOR_FEM_SLOT = LF_FEM_SLOT
 DETECTOR_INPUT_PORT = LF_FEM_DETECTOR_INPUT_PORT
 DETECTOR_OUTPUT_PORT = LF_FEM_X_OUTPUT_PORT
-DETECTOR_FEMS = [(DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)]
-DETECTOR_ANALOG_INPUTS = [(DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)]
+DETECTOR_FEMS = [(CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)]
+DETECTOR_ANALOG_INPUTS = [(CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)]
 
 ######################
 # Tweezer geometry   #
@@ -232,23 +231,26 @@ for _i, _name in enumerate(y_tweezer_elements):
     _elements[_name] = _tweezer_element(_i, Y_FEMS, y_per_fem, y_tweezer_IFs, y_tweezer_elements[0])
 # Digital output only. Its own core so the marker plays while the detector waits.
 _elements[LOOPBACK_TRIGGER_ELEMENT] = {
+    "singleInput": {"port": (CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)},
+    "intermediate_frequency": 0,
     "digitalInputs": {
-        "trig": {
+        "trigger": {
             "port": (CONTROLLER, LF_FEM_SLOT, LOOPBACK_TRIGGER_DIGITAL_OUTPUT),
             "delay": 0,
             "buffer": 0,
         }
     },
-    "operations": {LOOPBACK_TRIGGER_ELEMENT: LOOPBACK_TRIGGER_ELEMENT},
-    "core": y_tweezer_elements[0],
+    "operations": {"pulse": LOOPBACK_TRIGGER_ELEMENT},
+    "core": "aux",
 }
 _elements["detector"] = {
-    "singleInput": {"port": (DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)},
+    "singleInput": {"port": (CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)},
     "intermediate_frequency": 0,
     "operations": {"readout": "readout_zero_pulse"},
-    "outputs": {"out1": (DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)},
+    "outputs": {"out1": (CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)},
     "time_of_flight": 28,
     "smearing": 0,
+    "core": "aux",
 }
 
 # Use the larger of the two min amplitudes for waveform definitions.
@@ -280,7 +282,8 @@ config = controller_config | {
         LOOPBACK_TRIGGER_ELEMENT: {
             "operation": "control",
             "length": LOOPBACK_TRIGGER_LENGTH,
-            "digital_marker": LOOPBACK_TRIGGER_ELEMENT,
+            "waveforms": {"single": "zero_wf"},
+            "digital_marker": "ON",
         },
         "readout_zero_pulse": {
             "operation": "measurement",
@@ -307,8 +310,6 @@ config = controller_config | {
         },
     },
     "digital_waveforms": {
-        LOOPBACK_TRIGGER_ELEMENT: {"samples": [(1, 0)]},
-        # ADC traces are stored as zeros unless the measurement pulse names a marker.
         "ON": {"samples": [(1, 0)]},
     },
     "integration_weights": {

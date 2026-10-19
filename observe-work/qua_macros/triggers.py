@@ -1,8 +1,7 @@
 """Kick off a program by waiting for the FEM external trigger."""
 
-from qm.qua import align, play, wait_for_trigger
-
 from configuration import LOOPBACK_TRIGGER_ELEMENT
+from qm.qua import align, play, wait_for_trigger
 
 
 def wait_for_external_trigger(mode: int) -> None:
@@ -16,9 +15,10 @@ def wait_for_external_trigger(mode: int) -> None:
     """
     if mode == 0:
         return
-    # play() only schedules the digital waveform. The wait is the next statement
-    # and blocks the detector core, so the rising edge is what releases Ext Trig 2.
+    # play() only schedules the digital waveform, if requested. The wait_for_trigger()
+    # blocks the detector core until rising edge in the Ext Trig 2.
+    # align() forces all elements to the same timeline.
     if mode == 2:
-        play(LOOPBACK_TRIGGER_ELEMENT, LOOPBACK_TRIGGER_ELEMENT)
+        play("pulse", LOOPBACK_TRIGGER_ELEMENT)
     wait_for_trigger("detector")
     align()

@@ -53,12 +53,11 @@ LF_SAMPLING_RATE = 1e9
 # Detector / readout #
 ######################
 
-DETECTOR_CON = CONTROLLER
 DETECTOR_FEM_SLOT = LF_FEM_SLOT
 DETECTOR_INPUT_PORT = LF_FEM_DETECTOR_INPUT_PORT
 DETECTOR_OUTPUT_PORT = LF_FEM_X_OUTPUT_PORT
-DETECTOR_FEMS = [(DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)]
-DETECTOR_ANALOG_INPUTS = [(DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)]
+DETECTOR_FEMS = [(CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)]
+DETECTOR_ANALOG_INPUTS = [(CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)]
 
 ######################
 # Tweezer geometry   #
@@ -133,6 +132,7 @@ number_of_segments = chirp_pulse_length // segment_length
 # ADC spectrogram window: covers ramp-up + chirp + ramp-down on the detector timeline.
 readout_len = chirp_pulse_length + (rampup_length + rampdown_length) * 2
 
+
 def make_run_dir(label: str) -> Path:
     """Create ``data_local/YYYYMMDD/HHMMSS_<label>/`` for one collection."""
     from datetime import datetime
@@ -200,7 +200,7 @@ controller_config = _build_controller_config()
 
 
 def _blackman(duration, v_start, v_end):
-    time_vector = np.arange(int(duration), dtype = float)
+    time_vector = np.arange(int(duration), dtype=float)
     return v_start + (
         time_vector / duration
         - (25 / (42 * np.pi)) * np.sin(2 * np.pi * time_vector / duration)
@@ -241,49 +241,50 @@ for _i, _name in enumerate(y_tweezer_elements):
     _elements[_name] = _tweezer_element(_i, Y_FEMS, y_per_fem, y_tweezer_IFs, y_tweezer_elements[0])
 # Digital output only. Its own core so the marker plays while the detector waits.
 _elements[LOOPBACK_TRIGGER_ELEMENT] = {
+    "singleInput": {"port": (CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)},
+    "intermediate_frequency": 0,
     "digitalInputs": {
-        "trig": {
+        "ON": {
             "port": (CONTROLLER, LF_FEM_SLOT, LOOPBACK_TRIGGER_DIGITAL_OUTPUT),
             "delay": 0,
             "buffer": 0,
         }
     },
-    "operations": {LOOPBACK_TRIGGER_ELEMENT: LOOPBACK_TRIGGER_ELEMENT},
-    "core": y_tweezer_elements[0],
+    "operations": {"pulse": LOOPBACK_TRIGGER_ELEMENT},
+    "core": "aux",
 }
 _elements["detector"] = {
-    "singleInput": {"port": (DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)},
+    "singleInput": {"port": (CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)},
     "intermediate_frequency": 0,
     "operations": {"readout": "readout_zero_pulse"},
-    "outputs": {"out1": (DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)},
+    "outputs": {"out1": (CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)},
     "time_of_flight": 28,
     "smearing": 0,
-    # 15 tweezer cores + detector + ARTIQ trigger overflow the FEM's cores; the TTL elements share this one.
-    "core": "trig_core",
+    "core": "aux",
 }
 
 # Pure TTL, own dedicated port -- not shared with the loopback test pin or any analog line.
 _elements["imaging_trigger"] = {
     "digitalInputs": {
-        "trig": {
+        "ON": {
             "port": (CONTROLLER, LF_FEM_SLOT, IMAGING_TRIGGER_DIGITAL_OUTPUT),
             "delay": 0,
             "buffer": 0,
         }
     },
     "operations": {"pulse": "imaging_trigger_pulse"},
-    "core": "trig_core",
+    "core": "aux",
 }
 _elements["artiq_trigger"] = {
     "digitalInputs": {
-        "trig": {
+        "ON": {
             "port": (CONTROLLER, LF_FEM_SLOT, ARTIQ_TRIGGER_DIGITAL_OUTPUT),
             "delay": 0,
             "buffer": 0,
         }
     },
     "operations": {"pulse": "artiq_trigger_pulse"},
-    "core": "trig_core",
+    "core": "aux",
 }
 
 # Use the larger of the two min amplitudes for waveform definitions.
@@ -315,7 +316,8 @@ config = controller_config | {
         LOOPBACK_TRIGGER_ELEMENT: {
             "operation": "control",
             "length": LOOPBACK_TRIGGER_LENGTH,
-            "digital_marker": LOOPBACK_TRIGGER_ELEMENT,
+            "waveforms": {"single": "zero_wf"},
+            "digital_marker": "ON",
         },
         "readout_zero_pulse": {
             "operation": "measurement",
@@ -329,7 +331,7 @@ config = controller_config | {
         "imaging_trigger_pulse": {
             "operation": "control",
             "length": IMAGING_TRIGGER_LENGTH,
-            "digital_marker": "imaging_trigger_marker",
+            "digital_marker": "ON",
         },
         "artiq_trigger_pulse": {
             "operation": "control",
@@ -352,8 +354,6 @@ config = controller_config | {
         },
     },
     "digital_waveforms": {
-        LOOPBACK_TRIGGER_ELEMENT: {"samples": [(1, 0)]},
-        "imaging_trigger_marker": {"samples": [(1, 0)]},
         "artiq_trigger_marker": {"samples": [(0, 8000), (1, 8000)]},
         # ADC traces are stored as zeros unless the measurement pulse names a marker.
         "ON": {"samples": [(1, 0)]},
