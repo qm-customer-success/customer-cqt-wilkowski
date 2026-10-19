@@ -10,13 +10,7 @@ import os
 import dotenv
 
 dotenv.load_dotenv()
-try:
-    CURRENT_ENV = os.getenv("CURRENT_ENV")
-except Exception as e:
-    print(f"Error loading environment variables: {e}. Defaulting to CQT.")
-    CURRENT_ENV = "CQT"
-    dotenv.set_key("CURRENT_ENV", "CQT")
-    dotenv.save_dotenv()
+CURRENT_ENV = os.getenv("CURRENT_ENV", "CQT")
 print(f"<< Current environment: {CURRENT_ENV} >>")
 
 from .json_config import (
