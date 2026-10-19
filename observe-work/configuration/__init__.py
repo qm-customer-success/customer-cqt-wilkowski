@@ -21,7 +21,7 @@ print(f"<< Current environment: {CURRENT_ENV} >>")
 
 from .json_config import (
     CONFIG_DIR,
-    Config,
+    JSONConfig,
 )
 
 if CURRENT_ENV == "QM":
@@ -29,23 +29,20 @@ if CURRENT_ENV == "QM":
 
     DATA_CONFIG_PATH = CONFIG_DIR / "DATA_CONFIG_QM.json"
     TELEDYNE_CONFIG_PATH = CONFIG_DIR / "TELEDYNE_CONFIG_QM.json"
-    DataConfig = Config(DATA_CONFIG_PATH)
-    TeledyneConfig = Config(TELEDYNE_CONFIG_PATH)
+    DataConfig = JSONConfig(DATA_CONFIG_PATH)
+    TeledyneConfig = JSONConfig(TELEDYNE_CONFIG_PATH)
 elif CURRENT_ENV == "CQT":
     from .OPX_CQT import *
 
     DATA_CONFIG_PATH = CONFIG_DIR / "DATA_CONFIG_CQT.json"
     TELEDYNE_CONFIG_PATH = CONFIG_DIR / "TELEDYNE_CONFIG_CQT.json"
-    DataConfig = Config(DATA_CONFIG_PATH)
-    TeledyneConfig = Config(TELEDYNE_CONFIG_PATH)
+    DataConfig = JSONConfig(DATA_CONFIG_PATH)
+    TeledyneConfig = JSONConfig(TELEDYNE_CONFIG_PATH)
 else:
     raise ValueError(f"Invalid environment: {CURRENT_ENV}")
 
 __all__ = [
     "CONFIG_DIR",
-    "DATA_CONFIG_PATH",
-    "TELEDYNE_CONFIG_PATH",
-    "Config",
     "DataConfig",
     "TeledyneConfig",
 ]

@@ -6,7 +6,7 @@ from pathlib import Path
 CONFIG_DIR = Path(__file__).resolve().parent
 
 
-class Config(dict):
+class JSONConfig(dict):
     def __init__(self, config_path: Path):
         self.config_path = config_path
         self.load()
