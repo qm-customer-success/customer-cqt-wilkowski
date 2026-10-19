@@ -3,8 +3,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from shared import DataConfig
 
-GRID_ROWS = 8
-GRID_COLS = 10
+GRID_ROWS = 11
+GRID_COLS = 11
 
 atom_padding = 2
 atom_target_row = np.pad([1] * (GRID_COLS - atom_padding * 2), atom_padding, "constant", constant_values=0)

@@ -17,7 +17,7 @@ except Exception as e:
     CURRENT_ENV = "CQT"
     dotenv.set_key("CURRENT_ENV", "CQT")
     dotenv.save_dotenv()
-
+print(f"<< Current environment: {CURRENT_ENV} >>")
 
 from .json_config import (
     CONFIG_DIR,

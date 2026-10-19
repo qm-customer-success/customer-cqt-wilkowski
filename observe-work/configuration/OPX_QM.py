@@ -127,6 +127,7 @@ number_of_segments = chirp_pulse_length // segment_length
 # ADC spectrogram window: covers ramp-up + chirp + ramp-down on the detector timeline.
 readout_len = chirp_pulse_length + (rampup_length + rampdown_length) * 2
 
+
 def make_run_dir(label: str) -> Path:
     """Create ``data_local/YYYYMMDD/HHMMSS_<label>/`` for one collection."""
     from datetime import datetime

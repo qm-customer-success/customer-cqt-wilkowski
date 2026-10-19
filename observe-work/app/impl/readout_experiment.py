@@ -24,9 +24,8 @@ import quarc
 from generated.qua.modules.readout_experiment import ReadoutExperiment as ReadoutExperimentBase
 from qm.qua import assign, declare, declare_stream, for_, if_, save, stream_processing, while_
 from qm_runtime.qua.debug import INFO, qm_debug
-from quarc_observe.packets import MAX_CHUNK_ACTIONS
-
 from qua_macros.long_wait import long_wait
+from quarc_observe.packets import MAX_CHUNK_ACTIONS
 
 
 class ReadoutExperiment(ReadoutExperimentBase):
@@ -34,7 +33,7 @@ class ReadoutExperiment(ReadoutExperimentBase):
     # Observe keeps only the latest frame, so frame 0's pixels must be fully pulled off
     # the host's gRPC connection before frame 1 overwrites the slot — pulling a frame
     # remotely (not shm-local) measured ~30 s on hardware, so the gap needs margin over that.
-    FRAME_GAP_CYCLES = 5_000_000_000  # ~20 s total — margin over the ~10 s observed pixel-pull time
+    FRAME_GAP_CYCLES = 10_000_000_000  # ~40 s total — margin over the ~10 s observed pixel-pull time
 
     def config(self) -> dict[str, Any]:
         return quarc.auto_config()
