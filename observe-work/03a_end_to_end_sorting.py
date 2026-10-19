@@ -69,6 +69,10 @@ SortingExperiment.ATOM_TARGET_LOCATION = DataConfig["atom_target_location"]
 SortingExperiment.TWEEZER_COLUMN_LOCATION = DataConfig["tweezer_column_location"]
 SortingExperiment.TWEEZER_ROW_LOCATION = DataConfig["tweezer_row_location"]
 
+assert len(DataConfig["tweezer_column_location"]) == DataConfig["grid_cols"]
+assert len(DataConfig["tweezer_row_location"]) == DataConfig["grid_rows"]
+assert np.shape(DataConfig["atom_target_location"]) == (DataConfig["grid_cols"], DataConfig["grid_rows"])
+
 from amplitude_calibration import check_tweezer_computation_latency
 from configuration import all_tweezer_elements, segment_length, x_tweezer_max_amplitude
 from qua_macros.array_sorting_macros import print_2d, python_row_compression_final
