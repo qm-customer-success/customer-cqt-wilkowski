@@ -276,7 +276,7 @@ def parse_capture_args(description, output_dir, configure=None):
 
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("camera", choices=("mock", "teledyne"), nargs="?", default="mock")
-    parser.add_argument("--opc", default="local")
+    parser.add_argument("--opc", default="opc")
     parser.add_argument("--opx", default="opx")
     parser.add_argument("--output_dir", type=Path, default=output_dir)
     parser.add_argument("--frames", type=int, default=1, help="number of frames to capture")
