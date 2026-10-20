@@ -145,7 +145,7 @@
         ]
     ],
     "calibration_bundle_dir": "classical/data/calibration_bundle",
-    "calibration_frames_dir": "classical/data/synthetic_11x11_k0.00e+00",
+    "calibration_frames_dir": "classical/data/test/20261016_real_atom_data",
     "frame_height": 256,
     "frame_width": 256,
     "grid_cols": 11,
