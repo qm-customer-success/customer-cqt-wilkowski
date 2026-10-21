@@ -1,4 +1,6 @@
 # %%
+#! %load_ext autoreload
+#! %autoreload 2
 from pathlib import Path
 
 from shared import DataConfig, calibrate_atom_classifier
@@ -9,7 +11,7 @@ GRID_ROWS = DataConfig.get("grid_rows", None)
 GRID_COLS = DataConfig.get("grid_cols", None)
 TRAIN_FRAC = 0.7
 RNG_SEED = 42
-REFERENCE_FRAME_IDX = 0
+REFERENCE_FRAME_IDX = None
 USE_CROPPED_REFERENCE = False
 OUTPUT_DIR = Path(__file__).parent / "classical/data/calibration_bundle"
 

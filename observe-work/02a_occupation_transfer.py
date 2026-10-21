@@ -38,8 +38,9 @@ args = parse_capture_args(__doc__, default_output_dir(__file__))
 root = CURRENT_DIR
 args.output_dir.mkdir(parents=True, exist_ok=True)
 
-import app  # noqa: F401 — registers all contracts (app/modules/*) before build
-
+# `quarc.build` only lowers contracts already registered, and `app.impl.*` imports the
+# `generated.*` it writes, so register `app`, build, then import the implementation.
+quarc.discover("app")
 quarc.build(root)
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / ".quarc" / "build"))

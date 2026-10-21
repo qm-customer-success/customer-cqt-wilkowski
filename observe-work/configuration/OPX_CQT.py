@@ -30,7 +30,8 @@ CONTROLLER = "con1"
 ###########################################
 # LF FEM — Ext Trig 2, tweezers           #
 ###########################################
-data_config = Path("/home/opxinterfacepc/Desktop/customer-cqt-wilkowski/observe-work/configuration/DATA_CONFIG.json")
+# DATA_CONFIG.json was split into DATA_CONFIG_CQT.json / DATA_CONFIG_QM.json on main; this file is the CQT one.
+data_config = Path(__file__).parent / "DATA_CONFIG_CQT.json"
 data_config_values = yaml.safe_load(data_config.read_text())
 tweezer_column_location = data_config_values["tweezer_column_location"]
 tweezer_row_location = data_config_values["tweezer_row_location"]
@@ -254,7 +255,7 @@ _elements[LOOPBACK_TRIGGER_ELEMENT] = {
             "buffer": 0,
         }
     },
-    "operations": {LOOPBACK_TRIGGER_ELEMENT: LOOPBACK_TRIGGER_ELEMENT},
+    "operations": {"pulse": LOOPBACK_TRIGGER_ELEMENT},  # qua_macros/triggers.py plays it as "pulse"
     "core": y_tweezer_elements[0],
 }
 _elements["detector"] = {

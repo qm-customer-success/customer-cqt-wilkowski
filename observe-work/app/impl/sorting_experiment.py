@@ -36,9 +36,8 @@ from qm.qua import (
     while_,
 )
 from qm_runtime.qua.debug import INFO, qm_debug
-from quarc_observe.packets import MAX_CHUNK_ACTIONS
-
 from qua_macros.long_wait import long_wait
+from quarc_observe.packets import MAX_CHUNK_ACTIONS
 
 
 class SortingExperiment(SortingExperimentBase):
@@ -58,7 +57,7 @@ class SortingExperiment(SortingExperimentBase):
     # Observe keeps only the latest frame, so frame 0's pixels must be fully pulled off
     # the host's gRPC connection before frame 1 overwrites the slot. Same margin as
     # `ReadoutExperiment.FRAME_GAP_CYCLES`, measured on hardware for a remote pixel pull.
-    FRAME_GAP_CYCLES = 5_000_000_000  # ~20 s total — margin over the ~10 s observed pixel-pull time
+    FRAME_GAP_CYCLES = 10_000_000_000  # ~40 s total — margin over the ~10 s observed pixel-pull time
 
     def config(self) -> dict[str, Any]:
         from configuration import config as qua_config

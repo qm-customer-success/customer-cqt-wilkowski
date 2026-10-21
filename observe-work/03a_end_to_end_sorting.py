@@ -19,7 +19,6 @@ import numpy as np
 import quarc
 from quarc_observe import ConditionalLoadConfig, MatchedFilterConfig, Observe, ObserveModuleConfig, ThresholdConfig
 from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
-
 from shared import (
     CURRENT_DIR,
     DataConfig,
@@ -37,7 +36,6 @@ from shared import (
 
 
 def _sorting_args(parser: argparse.ArgumentParser) -> None:
-    # parser.set_defaults(opx="cs", opc="opc-3")
     parser.add_argument(
         "--loopback_readout",
         action=argparse.BooleanOptionalAction,
@@ -96,8 +94,9 @@ args = parse_capture_args(__doc__, default_output_dir(__file__), configure=_sort
 root = CURRENT_DIR
 args.output_dir.mkdir(parents=True, exist_ok=True)
 
-import app  # noqa: F401 — registers all contracts (app/modules/*) before build
-
+# `quarc.build` only lowers contracts already registered, and `app.impl.*` imports the
+# `generated.*` it writes, so register `app`, build, then import the implementation.
+quarc.discover("app")
 quarc.build(root)
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / ".quarc" / "build"))
@@ -109,6 +108,10 @@ SortingExperiment.TRIGGER_MODE = args.trigger_mode
 SortingExperiment.ATOM_TARGET_LOCATION = DataConfig["atom_target_location"]
 SortingExperiment.TWEEZER_COLUMN_LOCATION = DataConfig["tweezer_column_location"]
 SortingExperiment.TWEEZER_ROW_LOCATION = DataConfig["tweezer_row_location"]
+
+assert len(DataConfig["tweezer_column_location"]) == DataConfig["grid_cols"]
+assert len(DataConfig["tweezer_row_location"]) == DataConfig["grid_rows"]
+assert np.shape(DataConfig["atom_target_location"]) == (DataConfig["grid_cols"], DataConfig["grid_rows"])
 
 from amplitude_calibration import check_tweezer_computation_latency
 from configuration import all_tweezer_elements, segment_length, x_tweezer_max_amplitude

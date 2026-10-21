@@ -11,6 +11,11 @@ dependencies = [
     "quarc==2.0.0a25",
     "pillow>=10.0.0",
     "sipyco",
+    "dotenv",
+    # `quarc build` emits stubs stamped grpcio>=1.85.0rc1. The resolver otherwise
+    # stops at the latest stable, 1.84.0, and the generated server refuses to start.
+    "grpcio>=1.85.0rc1",
+    "grpcio-tools>=1.85.0rc1",
 ]
 
 [tool.uv]
