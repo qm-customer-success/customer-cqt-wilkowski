@@ -34,22 +34,25 @@ def _start_artiq_sequence(runner_path) -> None:
 
     runner_module = importlib.import_module(runner_path.stem)
     runner_module.run()
+
+
 with program() as PROG:
     n = declare(int)
     num_shots = yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["num_shots"]
     wait(int(5e9 / 4), "artiq_trigger") 
     with for_(n, 0, n < num_shots, n + 1):
     # 1) Hold the ARTIQ TTL line high (OPX -> ARTIQ "go") until ARTIQ answers "initialized".
-        play("pulse", "artiq_trigger")
+        play("pulse", "artiq_trigger") #to start exp
         # wait(4000, "artiq_trigger")
-        wait_for_trigger("detector")
+        wait_for_trigger("detector") # waits until 1st image of loaded atoms taken 
         wait(5000, "detector") 
-        wait_for_trigger("detector")
+        wait_for_trigger("detector") # waiting until rearrangement completes
+        wait(5000, "detector") 
+        wait_for_trigger("detector") # wait until completed experiment incl cleanup
         align()
         wait(int(200e6 / 4), "artiq_trigger")
     # # 2) Line is low again; wait for ARTIQ's "finished" trigger.
     # wait_for_trigger("artiq_link")
-
 qmm = QuantumMachinesManager(host=qop_ip, cluster_name=cluster_name, timeout=300)
 
 # sim_config = SimulationConfig(duration=1000)

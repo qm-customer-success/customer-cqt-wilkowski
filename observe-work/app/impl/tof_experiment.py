@@ -59,26 +59,35 @@ class TofExperiment(TofExperimentBase):
             frame_rotation_2pi(float(y_tweezer_phases[index]), element)
         wait(int(5e9 / 4), "artiq_trigger")
         with for_(self.n, 0, self.n < self.num_shots, self.n + 1):
-            qm_debug(INFO, "loop top n=", self.n)
+            # qm_debug lines also keep the steps in order on the OPX (the handshake needs them);
+            # their timestamps land in TofExperiment.timing.jsonl, summarised by the host script.
+            qm_debug(INFO, "shot start n=", self.n)
             self.observe.arm()
-            qm_debug(INFO, "loop top n=", self.n)
+            qm_debug(INFO, "armed", self.n)
             play("pulse", "artiq_trigger")
-            qm_debug(INFO, "loop top n=", self.n)
+            qm_debug(INFO, "go sent", self.n)
             wait_for_trigger("y_tweezer_1")
-            qm_debug(INFO, "loop top n=", self.n)
+            qm_debug(INFO, "trigger 1", self.n)
             wait(5000, "y_tweezer_1")
             wait_for_trigger("y_tweezer_1")
-            qm_debug(INFO, "loop top n=", self.n)
+            qm_debug(INFO, "trigger 2", self.n)
             align() 
             # wait() #camera latency wait, to be written here\
             h = self.observe.start_readout() 
             assign(self.num_actions, h.result())
-            qm_debug(INFO, "loop top n=", self.n)
+            qm_debug(INFO, "frame 1 classified, empty sites=", self.num_actions)
             self.populate_atom_locations()
+            qm_debug(INFO, "occupancy loaded", self.n)
             if self.DO_SORT:
                 self.sort_rows()
-            qm_debug(INFO, "loop top n=", self.n)
+            qm_debug(INFO, "sort done", self.n)
+            self.observe.arm()   # every start_readout() needs its own arm(); without it h2 returns -2
+            wait_for_trigger("y_tweezer_1")  
+            h2 = self.observe.start_readout() 
+            assign(self.num_actions, h2.result())
             align()
+            qm_debug(INFO, "frame 2 classified, empty sites=", self.num_actions)
+            self.populate_atom_locations()
             long_wait(self.SHOT_GAP_CYCLES, "artiq_trigger")   # a single wait() caps at ~8.6 s
             with stream_processing(): 
                 self.atom_location_stream.save_all("atom_location")

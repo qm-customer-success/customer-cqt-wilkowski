@@ -9,7 +9,7 @@ Edit the constants in this section when a cable moves. Names derived from them
 """
 
 from pathlib import Path
-
+import yaml
 import numpy as np
 from qualang_tools.units import unit
 
@@ -30,10 +30,14 @@ CONTROLLER = "con1"
 ###########################################
 # LF FEM — Ext Trig 2, tweezers           #
 ###########################################
+data_config = Path("/home/opxinterfacepc/Desktop/customer-cqt-wilkowski/observe-work/configuration/DATA_CONFIG.json")
+data_config_values = yaml.safe_load(data_config.read_text())
+tweezer_column_location = data_config_values["tweezer_column_location"]
+tweezer_row_location = data_config_values["tweezer_row_location"]
 
 LF_FEM_SLOT = 1
-LF_FEM_X_OUTPUT_PORT = 1
-LF_FEM_Y_OUTPUT_PORT = 8
+LF_FEM_X_OUTPUT_PORT = 3
+LF_FEM_Y_OUTPUT_PORT = 4
 LF_FEM_DETECTOR_INPUT_PORT = 1
 # Cable LOOPBACK_TRIGGER_DIGITAL_OUTPUT to Ext Trig 2 when --loopback-trigger
 # is set. The pulse is a digital waveform on that output.
@@ -68,7 +72,7 @@ MAX_TWEEZERS_PER_FEM = 16
 
 # Total tweezers per axis -- distributed across the available FEMs/ports.
 # 2 is subtracted for the detector and the y tweezer
-X_TWEEZERS = MAX_TWEEZERS_PER_FEM - 2
+X_TWEEZERS = MAX_TWEEZERS_PER_FEM - 5
 Y_TWEEZERS = 1
 
 # X-axis (column) AOD -- list of (controller, fem_slot, output_port)
@@ -98,11 +102,11 @@ NUM_Y_TWEEZERS = Y_TWEEZERS
 newman_phases_2pi = lambda N: np.arange(N) ** 2 / (2 * N)
 x_tweezer_elements = [f"x_tweezer_{i + 1}" for i in range(NUM_X_TWEEZERS)]
 # sample IFs (experiment should have more sites than the tweezers)
-x_tweezer_IFs = np.linspace(80e6, 120e6, NUM_X_TWEEZERS).astype(int)
+x_tweezer_IFs = tweezer_column_location
 x_tweezer_phases = newman_phases_2pi(NUM_X_TWEEZERS)
 y_tweezer_elements = [f"y_tweezer_{i + 1}" for i in range(NUM_Y_TWEEZERS)]
 # sample IFs (experiment should have more sites than the tweezers)
-y_tweezer_IFs = np.linspace(80e6, 120e6, NUM_Y_TWEEZERS).astype(int)
+y_tweezer_IFs = tweezer_row_location
 y_tweezer_phases = newman_phases_2pi(NUM_Y_TWEEZERS)
 
 all_tweezer_elements = x_tweezer_elements + y_tweezer_elements
@@ -123,9 +127,9 @@ chirp_pulse_amplitude = x_tweezer_max_amplitude
 
 chirp_pulse_length = 1 * u.ms
 segment_length = 1 * u.us
-rampup_length = 1 * u.us
+rampup_length = 200 * u.us
 rampdown_length = rampup_length
-ramp_sampling_rate = 1e9
+ramp_sampling_rate = 1e7
 
 assert chirp_pulse_length % segment_length == 0
 number_of_segments = chirp_pulse_length // segment_length
@@ -200,11 +204,13 @@ controller_config = _build_controller_config()
 
 
 def _blackman(duration, v_start, v_end):
-    time_vector = np.arange(int(duration), dtype = float)
+    n = int(round(duration * ramp_sampling_rate /  1e9))
+    time_vector = np.arange(n, dtype = float)
+    x = time_vector / n
     return v_start + (
-        time_vector / duration
-        - (25 / (42 * np.pi)) * np.sin(2 * np.pi * time_vector / duration)
-        + (1 / (21 * np.pi)) * np.sin(4 * np.pi * time_vector / duration)
+        x
+        - (25 / (42 * np.pi)) * np.sin(2 * np.pi * x)
+        + (1 / (21 * np.pi)) * np.sin(4 * np.pi * x)
     ) * (v_end - v_start)
 
 

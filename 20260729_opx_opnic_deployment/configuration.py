@@ -70,16 +70,17 @@ default_additional_files = {
 ##########################
 assert len(LF_ROW) == 1
 # Maximum set by number of cores in each LF-FEM (16), 14 if using readout.
-MAX_NUMBER_OF_TWEEZERS_PER_FEM = 6
+MAX_NUMBER_OF_TWEEZERS_PER_FEM = 4   # one col_AOD element per column of the 11x11 array
 total_number_of_tweezers = MAX_NUMBER_OF_TWEEZERS_PER_FEM * len(LF_COL)
 combiner_rescaling = np.ones(len(LF_COL))
 # Row/Column frequencies and frequency spacing for setting tweezer separation.
 # column_centre_IF = 100e6
 # column_spacing = 10e6
 # column_IFs = np.array([column_centre_IF + i * column_spacing for i in range(total_number_of_tweezers)])
-freq_range_1 = [6686e4,74246e3]
+freq_range_1 = [7379e4,74246e3]
 # freq_range_2 = [688e5,694e5]
-freq_range_2 = [6574e4,72950e3]
+# freq_range_2 = [65730e3,72780e3]
+freq_range_2 = [7114e4, 7114e4]
 no_of_tones_col = total_number_of_tweezers
 no_of_tones_row = total_number_of_tweezers
 # row_IFs = [756e5,763e5,
@@ -92,13 +93,17 @@ end_freq_2 = int(freq_range_2[1])
 # start_freq_2 = int(freq_range_2[0])
 # end_freq_2 = int(freq_range_2[1])
 # no_of_tones = 6
-column_IFs = np.linspace(start_freq_1, end_freq_1, no_of_tones_col)
+# column_IFs = np.linspace(start_freq_1, end_freq_1, no_of_tones_col)
+# The array's 11 column IFs, the same ones the sort uses (observe-work DATA_CONFIG).
+column_IFs = np.array(__import__("json").loads(Path("/home/opxinterfacepc/Desktop/customer-cqt-wilkowski/observe-work/configuration/DATA_CONFIG.json").read_text())["tweezer_row_location"], dtype=float)[0:4]
+row_IFs = np.array(__import__("json").loads(Path("/home/opxinterfacepc/Desktop/customer-cqt-wilkowski/observe-work/configuration/DATA_CONFIG.json").read_text())["tweezer_column_location"], dtype=float)[0:4]
+assert len(column_IFs) == no_of_tones_col, f"DATA_CONFIG has {len(column_IFs)} column IFs, config expects {no_of_tones_col}"
 # column_IFs = freq_range_1
 # row_IFs = freq_range_1
 # row_IFs = [698e5]
 # row_IFs, column_IFs = column_IFs, row_IFs
 # row_IFs = np.linspace(start_freq_2, end_freq_2, no_of_tones)
-row_IFs = np.linspace(start_freq_2, end_freq_2, no_of_tones_row)
+# row_IFs = np.linspace(start_freq_2, end_freq_2, no_of_tones_row)
 # phases_list = np.random.uniform(0, 1, size=total_number_of_tweezers)
 # phases_list = lambda N: np.arange(N) ** 2 / (2 * N)
 phases_list_1 = np.random.uniform(0, 1, size=no_of_tones_col)
@@ -120,7 +125,7 @@ assert compensated_segment_length > 0, f"{compensated_segment_length=} must be p
 
 # WARNING: total output cannot exceed 0.5V,
 # must be < 0.49/MAX_NUMBER_OF_TWEEZERS_PER_FEM
-chirp_pulse_amplitude = 0.08
+chirp_pulse_amplitude = 0.03
 # chirp_pulse_amplitude = 0.5 / MAX_NUMBER_OF_TWEEZERS_PER_FEM
 
 # readout length
@@ -237,6 +242,9 @@ def _aod_elem(slot, port, ops, IF=200.0 * u.MHz, core=None):
         "singleInput": {"port": ("con1", slot, port)},
         "intermediate_frequency": IF,
         "operations": ops | {"const": "const_pulse"},
+        # Sticky: after any pulse the tone keeps playing at its last amplitude (CW) until
+        # ramp_to_zero or the program ends.
+        "sticky": {"analog": True},
     }
     if core:
         elem["core"] = core
@@ -316,6 +324,26 @@ for i, (slot, port) in enumerate(LF_COL.items()):
             ),
         }
 
+# Continuous column tones for artiq_test_2.py: one sticky element per column, so a single short
+# play keeps each tone on for the whole run. IFs are the experiment's column IFs (observe-work DATA_CONFIG).
+_DATA_CONFIG = Path("/home/opxinterfacepc/Desktop/customer-cqt-wilkowski/observe-work/configuration/DATA_CONFIG.json")
+col_tone_IFs = [int(f) for f in __import__("json").loads(_DATA_CONFIG.read_text())["tweezer_column_location"]]
+col_tone_elements = [f"col_tone_{i + 1}" for i in range(len(col_tone_IFs))]
+col_tone_phases = np.arange(len(col_tone_IFs)) ** 2 / (2 * len(col_tone_IFs))   # Newman phases: low peak of the summed tones
+# All tones share one output and add up: keep the sum within ~0.4 V.
+col_tone_amplitude = math.floor(0.4 / len(col_tone_IFs) * 2**15) / 2**15
+_col_slot, _col_port = list(LF_COL.items())[0]
+col_tone_elems = {
+    name: {
+        "singleInput": {"port": ("con1", _col_slot, _col_port)},
+        "intermediate_frequency": IF,
+        "operations": {"const": "col_tone_pulse"},
+        "sticky": {"analog": True},
+        "core": name,
+    }
+    for name, IF in zip(col_tone_elements, col_tone_IFs)
+}
+
 trig_elems = {}
 for slot, ports in LF_TRIG.items():
     for i, port in enumerate(ports):
@@ -393,6 +421,7 @@ logical_config = {
     "elements": {
         **row_elems,
         **col_elems,
+        **col_tone_elems,
         # **row_elems_2,
         # **col_elems_2,
         **trig_elems,
@@ -400,6 +429,7 @@ logical_config = {
     },
     "pulses": {
         "const_pulse": {"operation": "control", "length": aod_const_len, "waveforms": {"single": "const_wf"}},
+        "col_tone_pulse": {"operation": "control", "length": 16, "waveforms": {"single": "col_tone_wf"}},
         # large-scale atom transport arbitrary waveform pulses
         "row_rampup_pulse": {
             "operation": "control",
@@ -449,6 +479,7 @@ logical_config = {
         },
     },
     "waveforms": {
+        "col_tone_wf": {"type": "constant", "sample": col_tone_amplitude},
         "zero_wf": {"type": "constant", "sample": 0.5},
         "zero_volt_wf": {"type": "constant", "sample": 0.0},
         "const_wf": {"type": "constant", "sample": chirp_pulse_amplitude},
