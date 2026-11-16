@@ -328,7 +328,8 @@ def frame_as_array(client, camera_index: int = 0):
     return last_frame(client, camera_index)
 
 
-def capture_frames_async(job, count, instance="Observe", camera_index=0, timeout=90.0, poll=0.02):
+def capture_frames_async(job, count, instance="Observe", camera_index=0, timeout=90.0, poll=0.02,
+                         allow_missing=False):
     """Collect `count` readouts' frames from a running job, on a background thread.
 
     Starts polling immediately and returns a `concurrent.futures.Future` of a list of
@@ -342,6 +343,9 @@ def capture_frames_async(job, count, instance="Observe", camera_index=0, timeout
     pull runs on its own worker as soon as it's detected, so a slow pull for frame N
     never blocks noticing frame N+1 land. gRPC multiplexes concurrent calls over one
     channel fine, so all pulls share the single connected client.
+
+    With ``allow_missing=True`` a frame that is skipped or overwritten comes back as ``None``
+    (and is counted in a printed note) instead of failing the whole capture.
     """
     import time
     from concurrent.futures import ThreadPoolExecutor
@@ -372,12 +376,28 @@ def capture_frames_async(job, count, instance="Observe", camera_index=0, timeout
                     current = -1  # frame_info raises until the first readout completes
                 if current > seen:
                     if current - seen > 1:
-                        raise RuntimeError(f"frame {seen + 1} was overwritten by frame {current} before it was read")
-                    pulls[current] = pull_pool.submit(_pull, client, current)
+                        if not allow_missing:
+                            raise RuntimeError(f"frame {seen + 1} was overwritten by frame {current} before it was read")
+                        for skipped in range(seen + 1, min(current, count)):
+                            pulls[skipped] = None   # never seen: Observe already holds a later frame
+                    if current < count:
+                        pulls[current] = pull_pool.submit(_pull, client, current)
                     seen = current
                 else:
                     time.sleep(poll)
-            return [pulls[i].result(timeout=timeout) for i in range(count)]
+            if not allow_missing:
+                return [pulls[i].result(timeout=timeout) for i in range(count)]
+            frames, missing = [], []
+            for i in range(count):
+                try:
+                    frames.append(pulls[i].result(timeout=timeout) if pulls[i] is not None else None)
+                except Exception:
+                    frames.append(None)
+                if frames[-1] is None:
+                    missing.append(i)
+            if missing:
+                print(f"NOTE: {len(missing)}/{count} frames missing (e.g. frame {missing[0]})")
+            return frames
 
     pool = ThreadPoolExecutor(max_workers=1)
     future = pool.submit(_collect)

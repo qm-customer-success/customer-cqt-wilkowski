@@ -36,7 +36,8 @@ data_config_values = yaml.safe_load(data_config.read_text())
 tweezer_column_location = data_config_values["tweezer_column_location"]
 tweezer_row_location = data_config_values["tweezer_row_location"]
 
-LF_FEM_SLOT = 1
+LF_FEM_SLOT_Y = 1
+LF_FEM_SLOT_X = 5
 LF_FEM_X_OUTPUT_PORT = 3
 LF_FEM_Y_OUTPUT_PORT = 4
 LF_FEM_DETECTOR_INPUT_PORT = 1
@@ -59,7 +60,8 @@ LF_SAMPLING_RATE = 1e9
 ######################
 
 DETECTOR_CON = CONTROLLER
-DETECTOR_FEM_SLOT = LF_FEM_SLOT
+# DETECTOR_FEM_SLOT = LF_FEM_SLOT_Y
+DETECTOR_FEM_SLOT = LF_FEM_SLOT_X   # the detector uses X's output 3 and input 1, which only exist on the X FEM
 DETECTOR_INPUT_PORT = LF_FEM_DETECTOR_INPUT_PORT
 DETECTOR_OUTPUT_PORT = LF_FEM_X_OUTPUT_PORT
 DETECTOR_FEMS = [(DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)]
@@ -73,13 +75,14 @@ MAX_TWEEZERS_PER_FEM = 16
 
 # Total tweezers per axis -- distributed across the available FEMs/ports.
 # 2 is subtracted for the detector and the y tweezer
-X_TWEEZERS = MAX_TWEEZERS_PER_FEM - 5
-Y_TWEEZERS = 1
+X_TWEEZERS = 7
+# Y_TWEEZERS = 1
+Y_TWEEZERS = 7  # Y pass (tof_experiment.sort_columns_y) moves up to 5 atoms along Y at once; the row pass still plays only y_tweezer_1
 
 # X-axis (column) AOD -- list of (controller, fem_slot, output_port)
-X_FEMS = [(CONTROLLER, LF_FEM_SLOT, LF_FEM_X_OUTPUT_PORT)]
+X_FEMS = [(CONTROLLER, LF_FEM_SLOT_X, LF_FEM_X_OUTPUT_PORT)]
 # Y-axis (row) AOD -- list of (controller, fem_slot, output_port)
-Y_FEMS = [(CONTROLLER, LF_FEM_SLOT, LF_FEM_Y_OUTPUT_PORT)]
+Y_FEMS = [(CONTROLLER, LF_FEM_SLOT_Y, LF_FEM_Y_OUTPUT_PORT)]
 
 # Normalized list for readout / simulation: one entry per AOD output channel.
 AOD_ANALOG_OUTPUTS = X_FEMS + Y_FEMS
@@ -103,32 +106,41 @@ NUM_Y_TWEEZERS = Y_TWEEZERS
 newman_phases_2pi = lambda N: np.arange(N) ** 2 / (2 * N)
 x_tweezer_elements = [f"x_tweezer_{i + 1}" for i in range(NUM_X_TWEEZERS)]
 # sample IFs (experiment should have more sites than the tweezers)
-x_tweezer_IFs = tweezer_column_location
+x_tweezer_IFs = tweezer_column_location[0:11]
 x_tweezer_phases = newman_phases_2pi(NUM_X_TWEEZERS)
 y_tweezer_elements = [f"y_tweezer_{i + 1}" for i in range(NUM_Y_TWEEZERS)]
 # sample IFs (experiment should have more sites than the tweezers)
-y_tweezer_IFs = tweezer_row_location
+y_tweezer_IFs = tweezer_row_location[0:11]
 y_tweezer_phases = newman_phases_2pi(NUM_Y_TWEEZERS)
 
 all_tweezer_elements = x_tweezer_elements + y_tweezer_elements
 
-# Amplitude budget: all tweezers on one port sum together, so the per-tweezer
-# amplitude is limited by the most-loaded FEM on each axis.
-x_tweezer_max_amplitude = np.floor(0.4 / max(x_per_fem) * 2**15) / 2**15
-y_tweezer_max_amplitude = np.floor(0.4 / max(y_per_fem) * 2**15) / 2**15
-x_tweezer_amplitudes = [x_tweezer_max_amplitude] * NUM_X_TWEEZERS
-y_tweezer_amplitudes = [y_tweezer_max_amplitude] * NUM_Y_TWEEZERS
+# Amplitude per tone (V), set here once. Every X tone uses X_TONE_AMPLITUDE, every Y tone
+# Y_TONE_AMPLITUDE. Tones on one port add up: (tones playing at once) x amplitude must stay
+# within the port's full scale, and within the RF amplifier's input limit.
+X_TONE_AMPLITUDE = 0.07
+Y_TONE_AMPLITUDE = 0.49
 
-# Referenced by the compensated chirp path in minimal_jerk.py.
-chirp_pulse_amplitude = x_tweezer_max_amplitude
+# Y pass (tof_experiment.sort_columns_y): one X tone holds a column while up to 5 Y tones move atoms
+# along Y. It plays its own "rampup_ypass"/"rampdown_ypass" pulses at these amplitudes:
+# 5 Y tones share the Y port (5 x 0.09 V = 0.45 V, under 0.49 V with room for the amplitude
+# calibration); the lone X tone is raised so X x Y (0.35 x 0.09) stays close to the row pass's
+# 0.07 x 0.5 tweezer depth. 0.35 V on the X port = the most the row pass already puts there (5 x 0.07).
+YPASS_X_TONE_AMPLITUDE = 0.49
+YPASS_Y_TONE_AMPLITUDE = 0.07
+
+# Older names, still read by 03a_end_to_end_sorting.py and minimal_jerk.py.
+x_tweezer_max_amplitude = X_TONE_AMPLITUDE
+y_tweezer_max_amplitude = Y_TONE_AMPLITUDE
+chirp_pulse_amplitude = X_TONE_AMPLITUDE
 
 ##################
 # Pulse settings #
 ##################
 
-chirp_pulse_length = 1 * u.ms
+chirp_pulse_length = 0.1 * u.ms
 segment_length = 1 * u.us
-rampup_length = 200 * u.us
+rampup_length = 600 * u.us
 rampdown_length = rampup_length
 ramp_sampling_rate = 1e7
 
@@ -161,7 +173,7 @@ def make_run_dir(label: str) -> Path:
 _LF_PORT_CFG = {
     "offset": 0.0,
     "sampling_rate": LF_SAMPLING_RATE,
-    "output_mode": "direct",
+    "output_mode": "amplified",
     "upsampling_mode": "mw",
 }
 
@@ -188,12 +200,13 @@ def _lf_input(fem, port):
 def _build_controller_config():
     """Controller ports from the wiring constants above."""
     controllers = {}
-    lf_fem = _fem(controllers, LF_FEM_SLOT, "LF")
+    lf_fem_y = _fem(controllers, LF_FEM_SLOT_Y, "LF")
+    lf_fem_x = _fem(controllers, LF_FEM_SLOT_X, "LF")
     # X tweezers and the detector measurement share AO7 (the splitter tap).
-    _lf_output(lf_fem, LF_FEM_X_OUTPUT_PORT, shareable=True)
-    _lf_output(lf_fem, LF_FEM_Y_OUTPUT_PORT)
-    _lf_input(lf_fem, LF_FEM_DETECTOR_INPUT_PORT)
-    lf_fem["digital_outputs"] = {
+    _lf_output(lf_fem_x, LF_FEM_X_OUTPUT_PORT, shareable=True)
+    _lf_output(lf_fem_y, LF_FEM_Y_OUTPUT_PORT)
+    _lf_input(lf_fem_x, LF_FEM_DETECTOR_INPUT_PORT)
+    lf_fem_y["digital_outputs"] = {
         LOOPBACK_TRIGGER_DIGITAL_OUTPUT: {},
         IMAGING_TRIGGER_DIGITAL_OUTPUT: {},
         ARTIQ_TRIGGER_DIGITAL_OUTPUT: {},
@@ -225,16 +238,19 @@ def _fem_for_index(index, per_fem):
     return len(per_fem) - 1
 
 
-def _tweezer_element(index, fem_list, per_fem, if_array, core):
+def _tweezer_element(index, fem_list, per_fem, if_array, core, axis):
     con, slot, port = fem_list[_fem_for_index(index, per_fem)]
     return {
         "singleInput": {"port": (con, slot, port)},
         "intermediate_frequency": int(if_array[index]),
+        # Same operation names on both axes; each axis' pulses carry its own amplitude.
         "operations": {
             "hold": "zero_pulse",
-            "const": "const_pulse",
-            "rampup": "rampup_pulse",
-            "rampdown": "rampdown_pulse",
+            "const": f"{axis}_const_pulse",
+            "rampup": f"{axis}_rampup_pulse",
+            "rampdown": f"{axis}_rampdown_pulse",
+            "rampup_ypass": f"{axis}_rampup_ypass_pulse",       # Y pass amplitudes (YPASS_*_TONE_AMPLITUDE)
+            "rampdown_ypass": f"{axis}_rampdown_ypass_pulse",
         },
         "sticky": {"analog": True},
         "core": core,
@@ -243,14 +259,16 @@ def _tweezer_element(index, fem_list, per_fem, if_array, core):
 
 _elements = {}
 for _i, _name in enumerate(x_tweezer_elements):
-    _elements[_name] = _tweezer_element(_i, X_FEMS, x_per_fem, x_tweezer_IFs, _name)
+    _elements[_name] = _tweezer_element(_i, X_FEMS, x_per_fem, x_tweezer_IFs, _name, "x")
 for _i, _name in enumerate(y_tweezer_elements):
-    _elements[_name] = _tweezer_element(_i, Y_FEMS, y_per_fem, y_tweezer_IFs, y_tweezer_elements[0])
+    # _elements[_name] = _tweezer_element(_i, Y_FEMS, y_per_fem, y_tweezer_IFs, y_tweezer_elements[0], "y")
+    # Own core per Y tone (like X): on one shared core the Y pass's 5 Y chirps played one after another.
+    _elements[_name] = _tweezer_element(_i, Y_FEMS, y_per_fem, y_tweezer_IFs, _name, "y")
 # Digital output only. Its own core so the marker plays while the detector waits.
 _elements[LOOPBACK_TRIGGER_ELEMENT] = {
     "digitalInputs": {
         "trig": {
-            "port": (CONTROLLER, LF_FEM_SLOT, LOOPBACK_TRIGGER_DIGITAL_OUTPUT),
+            "port": (CONTROLLER, LF_FEM_SLOT_Y, LOOPBACK_TRIGGER_DIGITAL_OUTPUT),
             "delay": 0,
             "buffer": 0,
         }
@@ -266,14 +284,15 @@ _elements["detector"] = {
     "time_of_flight": 28,
     "smearing": 0,
     # 15 tweezer cores + detector + ARTIQ trigger overflow the FEM's cores; the TTL elements share this one.
-    "core": "trig_core",
+    # "core": "trig_core",
+    "core": "detector",   # own core on the X FEM; trig_core stays with the TTL elements on the Y FEM
 }
 
 # Pure TTL, own dedicated port -- not shared with the loopback test pin or any analog line.
 _elements["imaging_trigger"] = {
     "digitalInputs": {
         "trig": {
-            "port": (CONTROLLER, LF_FEM_SLOT, IMAGING_TRIGGER_DIGITAL_OUTPUT),
+            "port": (CONTROLLER, LF_FEM_SLOT_Y, IMAGING_TRIGGER_DIGITAL_OUTPUT),
             "delay": 0,
             "buffer": 0,
         }
@@ -284,7 +303,7 @@ _elements["imaging_trigger"] = {
 _elements["artiq_trigger"] = {
     "digitalInputs": {
         "trig": {
-            "port": (CONTROLLER, LF_FEM_SLOT, ARTIQ_TRIGGER_DIGITAL_OUTPUT),
+            "port": (CONTROLLER, LF_FEM_SLOT_Y, ARTIQ_TRIGGER_DIGITAL_OUTPUT),
             "delay": 0,
             "buffer": 0,
         }
@@ -293,26 +312,26 @@ _elements["artiq_trigger"] = {
     "core": "trig_core",
 }
 
-# Use the larger of the two min amplitudes for waveform definitions.
-_wf_amplitude = min(x_tweezer_max_amplitude, y_tweezer_max_amplitude)
-
 config = controller_config | {
     "elements": _elements,
     "pulses": {
-        "const_pulse": {
-            "operation": "control",
-            "length": segment_length,
-            "waveforms": {"single": "const_wf"},
+        **{
+            f"{axis}_{name}_pulse": {
+                "operation": "control",
+                "length": length,
+                "waveforms": {"single": f"{axis}_{name}_wf"},
+            }
+            for axis in ("x", "y")
+            for name, length in (("const", segment_length), ("rampup", rampup_length), ("rampdown", rampdown_length))
         },
-        "rampup_pulse": {
-            "operation": "control",
-            "length": rampup_length,
-            "waveforms": {"single": "rampup_wf"},
-        },
-        "rampdown_pulse": {
-            "operation": "control",
-            "length": rampdown_length,
-            "waveforms": {"single": "rampdown_wf"},
+        **{
+            f"{axis}_{name}_ypass_pulse": {
+                "operation": "control",
+                "length": length,
+                "waveforms": {"single": f"{axis}_{name}_ypass_wf"},
+            }
+            for axis in ("x", "y")
+            for name, length in (("rampup", rampup_length), ("rampdown", rampdown_length))
         },
         "zero_pulse": {
             "operation": "control",
@@ -345,17 +364,27 @@ config = controller_config | {
         },
     },
     "waveforms": {
-        "const_wf": {"type": "constant", "sample": _wf_amplitude},
         "zero_wf": {"type": "constant", "sample": 0.0},
-        "rampup_wf": {
-            "type": "arbitrary",
-            "samples": _blackman(rampup_length, 0.0, _wf_amplitude),
-            "sampling_rate": ramp_sampling_rate,
+        **{
+            wf: spec
+            for axis, a in (("x", X_TONE_AMPLITUDE), ("y", Y_TONE_AMPLITUDE))
+            for wf, spec in {
+                f"{axis}_const_wf": {"type": "constant", "sample": a},
+                f"{axis}_rampup_wf": {"type": "arbitrary", "samples": _blackman(rampup_length, 0.0, a),
+                                      "sampling_rate": ramp_sampling_rate},
+                f"{axis}_rampdown_wf": {"type": "arbitrary", "samples": _blackman(rampdown_length, 0.0, -a),
+                                        "sampling_rate": ramp_sampling_rate},
+            }.items()
         },
-        "rampdown_wf": {
-            "type": "arbitrary",
-            "samples": _blackman(rampdown_length, 0.0, -_wf_amplitude),
-            "sampling_rate": ramp_sampling_rate,
+        **{
+            wf: spec
+            for axis, a in (("x", YPASS_X_TONE_AMPLITUDE), ("y", YPASS_Y_TONE_AMPLITUDE))
+            for wf, spec in {
+                f"{axis}_rampup_ypass_wf": {"type": "arbitrary", "samples": _blackman(rampup_length, 0.0, a),
+                                            "sampling_rate": ramp_sampling_rate},
+                f"{axis}_rampdown_ypass_wf": {"type": "arbitrary", "samples": _blackman(rampdown_length, 0.0, -a),
+                                              "sampling_rate": ramp_sampling_rate},
+            }.items()
         },
     },
     "digital_waveforms": {

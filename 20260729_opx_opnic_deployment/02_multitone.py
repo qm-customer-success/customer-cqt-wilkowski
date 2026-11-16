@@ -73,66 +73,7 @@ def _start_artiq_sequence(runner_path) -> None:
     runner_module = importlib.import_module(runner_path.stem)
     runner_module.run()
 
-with program() as PROG:
-    for phase, el in zip(col_tone_phases, col_tone_elements):
-        frame_rotation_2pi(float(phase), el)     # Newman phases: lower peak of the summed tones
-        play("const", el)                        # 16 ns pulse; sticky keeps the tone on afterwards
-    pause()                                      # program stays alive -> tones stay on
-    for el in col_tone_elements:
-        ramp_to_zero(el)                         # tones off after job.resume()
-#         play("pulse", "artiq_trigger")       # go
-#         wait_for_trigger("detector")         # ARTIQ pulse 1
-#         wait(5000, "detector")
-#         wait_for_trigger("detector")         # ARTIQ pulse 2
-#         wait(5000, "detector")
-#         wait_for_trigger("detector")         # ARTIQ pulse 3
-#         align("detector", "artiq_trigger")
-#         wait(int(200e6 / 4), "artiq_trigger")
-# # Previous edge-chirp program, kept for reference:
-# with program() as PROG:
-#     with infinite_loop_():
-#         # Top edge: row fixed at row_IFs[0], col chirps left -> right.
-#         align(row_element, col_element)
-#         play("const", row_element, duration=edge_cycles)
-#         play("const", col_element, duration=edge_cycles, chirp=(col_chirp_rate, "Hz/nsec"))
-# 
-#         # Right edge: col fixed at column_IFs[-1], row chirps top -> bottom.
-#         align(row_element, col_element)
-#         play("const", col_element, duration=edge_cycles)
-#         play("const", row_element, duration=edge_cycles, chirp=(row_chirp_rate, "Hz/nsec"))
-# # 
-#         # Bottom edge: row fixed at row_IFs[-1], col chirps right -> left.
-#         align(row_element, col_element)
-#         play("const", row_element, duration=edge_cycles)
-#         play("const", col_element, duration=edge_cycles, chirp=(-col_chirp_rate, "Hz/nsec"))
-# # 
-#         # Left edge: col fixed at column_IFs[0], row chirps bottom -> top.
-#         align(row_element, col_element)
-#         play("const", col_element, duration=edge_cycles)
-#         play("const", row_element, duration=edge_cycles, chirp=(-row_chirp_rate, "Hz/nsec"))
-#         play("const", row_element, duration=edge_cycles)
-#print(row_IFs)
-# with program() as PROG:
-#     for i in range(1, no_of_tones_col + 1):
-#         frame_rotation_2pi(phases_list_1[i - 1], f"col_AOD_{i}")
-#     for i in range(1, no_of_tones_row + 1):
-#         frame_rotation_2pi(phases_list_2[i - 1], f"row_AOD_{i}")
 
-#     with infinite_loop_():
-#         # 3 column tones on the col port, 3 row tones on the row port —
-#         # matches col_selector_01/02/03 + row_selector_01/02/03 from the
-#         # qibolab naa platform's parameters.json.
-#         for i in range(1, no_of_tones_col + 1):
-#             play("const", f"col_AOD_{i}")
-#         for i in range(1, no_of_tones_row + 1):
-#             play("const", f"row_AOD_{i}")
-            # align(col_element)
-#####################################
-#  Open Communication with the QOP  #
-#####################################
-
-
-# Earlier infinite-loop version (col_AOD + row_AOD), kept for reference:
 # with program() as PROG:
 #     # Column AOD: all col_AOD tones on for the whole run, while the OPX keeps the ARTIQ handshake.
 #     for i in range(1, no_of_tones_col + 1):
@@ -144,22 +85,62 @@ with program() as PROG:
 #     with infinite_loop_():
 #         for i in range(1, no_of_tones_col + 1):
 #             play("const", f"col_AOD_{i}")
-#             play("const", f"row_AOD_{i}")  
-# The 4 x 4 program below is defined last, so it is the PROG that runs.
-# 4 x 4 tweezer array as continuous (CW) tones: col_AOD_1..4 on the column port, row_AOD_1..4 on
-# the row port (IFs in configuration.py). The elements are sticky, so one short play switches each
-# tone on and it stays on while the program waits at pause().
-array_elements = [f"col_AOD_{i}" for i in range(1, no_of_tones_col + 1)] + [f"row_AOD_{i}" for i in range(1, no_of_tones_row + 1)]
-newman_phases = lambda n: np.arange(n) ** 2 / (2 * n)            # lower peak of the summed tones on each port
-array_phases = list(newman_phases(no_of_tones_col)) + list(newman_phases(no_of_tones_row))
+#         # play("const", f"row_AOD_{i}")
+#         for i in range(1, no_of_tones_row + 1):
+#             play("const", f"row_AOD_{i}")
 
+#         play("pulse", "artiq_trigger")       # go
+#         wait_for_trigger("detector")         # ARTIQ pulse 1
+#         wait(5000, "detector")
+#         wait_for_trigger("detector")         # ARTIQ pulse 2
+#         wait(5000, "detector")
+#         wait_for_trigger("detector")         # ARTIQ pulse 3
+#         align("detector", "artiq_trigger")
+#         wait(int(200e6 / 4), "artiq_trigger")
+# # Previous edge-chirp program, kept for reference:
+
+#for square frequency to point mapping
+# with program() as PROG:
+#     with infinite_loop_():
+#     #     Top edge: row fixed at row_IFs[0], col chirps left -> right.
+        # align(row_element, col_element)
+        # play("const", row_element, duration=edge_cycles)
+        # play("const", col_element, duration=edge_cycles, chirp=(col_chirp_rate, "Hz/nsec"))
+
+# #         # Right edge: col fixed at column_IFs[-1], row chirps top -> bottom.
+        # align(row_element, col_element)
+        # play("const", col_element, duration=edge_cycles)
+        # play("const", row_element, duration=edge_cycles, chirp=(row_chirp_rate, "Hz/nsec"))
+# # #
+# #         Bottom edge: row fixed at row_IFs[-1], col chirps right -> left.
+        # align(row_element, col_element)
+        # play("const", row_element, duration=edge_cycles)
+        # play("const", col_element, duration=edge_cycles, chirp=(-col_chirp_rate, "Hz/nsec"))
+# # # #
+# #         # Left edge: col fixed at column_IFs[0], row chirps bottom -> top.
+#         align(row_element, col_element)
+#         play("const", col_element, duration=edge_cycles)
+#         play("const", row_element, duration=edge_cycles, chirp=(-row_chirp_rate, "Hz/nsec"))
+#         play("const", row_element, duration=edge_cycles)
+# print(row_IFs)
+
+# --- 5x5 static-grid alternative (added for the "5x5 AOD array" request) ---
+# Every row_AOD_i / col_AOD_j tone held on at once, no chirp -- the crossing of
+# N row tones x M col tones is the grid, size set by configuration.py's
+# column_IFs/row_IFs slices (currently [0:5]). Left commented so the edge-chirp
+# PROG above stays the active one; to use this instead, comment out the
+# `with program() as PROG:` block above and uncomment this one.
 with program() as PROG:
-    for phase, el in zip(array_phases, array_elements):
-        frame_rotation_2pi(float(phase), el)
-        play("const", el, duration=4)              # 16 ns; sticky keeps the tone on afterwards
-    pause()                                        # program stays alive -> all 8 tones stay on
-    for el in array_elements:
-        ramp_to_zero(el)                           # tones off after job.resume()
+    for i in range(1, no_of_tones_col + 1):
+        frame_rotation_2pi(phases_list_1[i - 1], f"col_AOD_{i}")
+    with infinite_loop_():
+        for i in range(1, no_of_tones_col + 1):
+            play("const", f"col_AOD_{i}")
+        for i in range(1, no_of_tones_row + 1):
+            play("const", f"row_AOD_{i}")
+
+#  Open Communication with the QOP  #
+#####################################
 
 qmm = QuantumMachinesManager(host=qop_ip, cluster_name=cluster_name, timeout=300)
 
@@ -174,12 +155,6 @@ qmm = QuantumMachinesManager(host=qop_ip, cluster_name=cluster_name, timeout=300
 
 qm = qmm.open_qm(config, close_other_machines=True)
 job = qm.execute(PROG)
-print(f"{no_of_tones_col} x {no_of_tones_row} array on: columns", [round(f / 1e6, 3) for f in column_IFs], "MHz, rows", [round(f / 1e6, 3) for f in row_IFs], "MHz")
-try:
-    input("Tones are on. Press Enter to switch them off... ")
-finally:
-    job.resume()                                   # leave pause() -> ramp_to_zero on all tones
-    job.wait_until("Done", timeout=10)
 # try:
 #     _start_artiq_sequence(CQT_NAA_ROOT / "experiments/tof_tweezer/tof_tweezer_run.py")   # blocks until ARTIQ is done
 # finally:

@@ -13,8 +13,13 @@ def play_minimal_jerk_chirp(
     segment_length=1000,
     number_of_segments=1000,
     amp_calibration=None,
+    ramp_suffix="",
+    tone_amplitude=None,
 ):
     """Play a minimal-jerk chirp on a single element.
+
+    ``ramp_suffix`` picks other ramp operations (``"_ypass"`` -> "rampup_ypass"/"rampdown_ypass") and
+    ``tone_amplitude`` (V) must then match their peak; both default to the axis' normal ramps/amplitude.
 
     Both paths use ``computation_latency_cc`` from *amp_calibration*.
     Amplitude compensation is used only when the calibration has polynomial
@@ -30,6 +35,8 @@ def play_minimal_jerk_chirp(
             segment_length,
             number_of_segments,
             amp_calibration,
+            ramp_suffix,
+            tone_amplitude,
         )
     else:
         _play_constant(
@@ -39,6 +46,7 @@ def play_minimal_jerk_chirp(
             segment_length,
             number_of_segments,
             amp_calibration.computation_latency_cc,
+            ramp_suffix,
         )
 
 
@@ -54,6 +62,7 @@ def _play_constant(
     segment_length,
     number_of_segments,
     computation_latency_cc,
+    ramp_suffix="",
 ):
     number_of_steps = number_of_segments + 1
     inv_number_of_steps = 1 / number_of_steps
@@ -64,7 +73,7 @@ def _play_constant(
     chirp_rate = declare(int)
 
     update_frequency(element, start_frequency)
-    play("rampup", element)
+    play("rampup" + ramp_suffix, element)
 
     with for_(
         tau,
@@ -89,7 +98,7 @@ def _play_constant(
             timestamp_stream=f"t_{element}",
         )
 
-    play("rampdown", element)
+    play("rampdown" + ramp_suffix, element)
     ramp_to_zero(element)
 
 
@@ -105,9 +114,16 @@ def _play_compensated(
     segment_length,
     number_of_segments,
     amp_calibration,
+    ramp_suffix="",
+    tone_amplitude=None,
 ):
     from amplitude_calibration import amp_at_frequency_qua, fixed_times
-    from configuration import chirp_pulse_amplitude
+    from configuration import X_TONE_AMPLITUDE, Y_TONE_AMPLITUDE, y_tweezer_elements
+
+    # Each axis plays at its own per-tone amplitude (set once in OPX_CQT.py).
+    chirp_pulse_amplitude = Y_TONE_AMPLITUDE if element in y_tweezer_elements else X_TONE_AMPLITUDE
+    if tone_amplitude is not None:   # other ramps (ramp_suffix) carry their own peak amplitude
+        chirp_pulse_amplitude = tone_amplitude
 
     center_ghz, coefs = amp_calibration.center, amp_calibration.coefs
     computation_latency_cc = amp_calibration.computation_latency_cc
@@ -143,7 +159,7 @@ def _play_compensated(
     assign(cumsum_v, fixed_to_dac_bitshift(target_v))
 
     update_frequency(element, start_frequency)
-    play("rampup" * amp(amp_mod), element)
+    play(("rampup" + ramp_suffix) * amp(amp_mod), element)
 
     with for_(
         tau,
@@ -180,5 +196,5 @@ def _play_compensated(
             timestamp_stream=f"t_{element}",
         )
 
-    play("rampdown" * amp(fixed_times(cumsum_v, inv_amp)), element, continue_chirp=False)
+    play(("rampdown" + ramp_suffix) * amp(fixed_times(cumsum_v, inv_amp)), element, continue_chirp=False)
     ramp_to_zero(element)

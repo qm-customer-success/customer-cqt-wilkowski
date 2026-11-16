@@ -18,7 +18,7 @@ from shared import (
 matplotlib.use("TkAgg")
 
 
-MAX_IMAGES = 200
+MAX_IMAGES = 100
 TRAIN_FRAC = 0.7
 RNG_SEED = 42
 REFERENCE_FRAME_IDX = 0

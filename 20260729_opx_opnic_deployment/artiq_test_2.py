@@ -42,7 +42,7 @@ with program() as PROG:
     wait(int(5e9 / 4), "artiq_trigger") 
     with for_(n, 0, n < num_shots, n + 1):
     # 1) Hold the ARTIQ TTL line high (OPX -> ARTIQ "go") until ARTIQ answers "initialized".
-        play("pulse", "artiq_trigger") #to start exp
+        play("pulse", "artiq_trigger") # to start exp
         # wait(4000, "artiq_trigger")
         wait_for_trigger("detector") # waits until 1st image of loaded atoms taken 
         wait(5000, "detector") 

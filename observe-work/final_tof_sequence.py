@@ -5,7 +5,7 @@ from quarc_observe import ConditionalLoadConfig, MatchedFilterConfig, Observe, O
 from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
 from shared import (CURRENT_DIR, DataConfig, default_output_dir, camera_config, fetch_job_result,
                     calibration_patch_size, capture_frames_async, save_frames, calibrate_atom_classifier,
-                    print_frame_timing, plot_frames)
+                    print_frame_timing, plot_frames, plot_frame)
 import importlib
 import sys
 import time
@@ -16,12 +16,14 @@ PARAMS_YAML_PATH = Path("experiments/tof_tweezer/tof_tweezer_sequence.yaml")
 
 # Calibration run: slow shots so every frame's pixels get pulled, skip the sort,
 # then build a new classifier bundle from this run's own frames.
-CALIBRATE = False
+CALIBRATE =False
 CALIBRATION_GAP_S = 0.2                     # > pixel-pull time (10-30 s measured in this repo)
 CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof"
 # Pull every camera frame to the PC and save it (always needed for calibration).
 SAVE_FRAMES = True
-FRAMES_PER_SHOT = 2      # readouts per shot in TofExperiment.run(): before and after the sort
+# FRAMES_PER_SHOT = 2      # readouts per shot in TofExperiment.run(): before and after the sort
+# One readout per image in tof_list: before the sort, after each sorting round (TofExperiment.SORT_ROUNDS).
+FRAMES_PER_SHOT = len(yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["tof_list"])
 PNG_SHOTS = yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["num_shots"]           # write PNGs (frame + classifier overlay) for this many shots; 0 = none
 
 
@@ -56,26 +58,47 @@ observe = quarc.module(Observe, target="opc",  # "local" has no OPNIC transport
 
 from app.impl.tof_experiment import TofExperiment
 
+# target = [[0] * 11 for _ in range(11)]
+# target[0][1] = 1
+# TofExperiment.ATOM_TARGET_LOCATION = target 
 TofExperiment.ATOM_TARGET_LOCATION    = DataConfig["atom_target_location"]
 TofExperiment.TWEEZER_COLUMN_LOCATION = DataConfig["tweezer_column_location"]
 TofExperiment.TWEEZER_ROW_LOCATION    = DataConfig["tweezer_row_location"]
+# The Y-pass and rebalance only work on a filled rectangular target; any other shape (e.g. "CQT") runs
+# the row-pass only. Switch back to the block: copy atom_target_location_block7x7 in DATA_CONFIG_CQT.json.
+_t = np.array(TofExperiment.ATOM_TARGET_LOCATION, dtype=bool)
+_lines, _cols = np.flatnonzero(_t.any(1)), np.flatnonzero(_t.any(0))
+if not _t[_lines[0]:_lines[-1] + 1, _cols[0]:_cols[-1] + 1].all():
+    TofExperiment.DO_Y_PASS = False
+    TofExperiment.DO_REBALANCE = False
+    print("Target is not a rectangle: row-pass only (Y-pass and rebalance off)")
+TofExperiment.SHOT_GAP_CYCLES = int(10e-3 * 1e9 / 4)   # 10 ms between shots (was 200 ms)
+
 if CALIBRATE:
     TofExperiment.SHOT_GAP_CYCLES = int(CALIBRATION_GAP_S * 1e9 / 4)
     TofExperiment.DO_SORT = False
 plan = TofExperiment.build_sort_plan()  # after the targets above: it reads them
+# The calibrations this program is built with: the latency check below corrects relative to these.
+x_amp_calibration, y_amp_calibration = TofExperiment.load_amp_calibration()
 experiment = quarc.module(TofExperiment, observe=observe, target="opx")
 
 
 # The whole run() is one unary call: no ceiling for slow calibration runs.
+# Per-shot margin raised 4 -> 40s: sort_columns_rebalance + the post-rebalance re-sort run a second
+# full Y-pass/row-pass every round, which measured at ~16 s/shot real-time compute (vs ~2 s before) --
+# a 2-shot run hit DEADLINE_EXCEEDED at 152.9s against the old 128.4s budget.
 job = quarc.run(experiment.run, root=root, debug=quarc.Debug(level=quarc.INFO, timing=True),
                 timeouts=quarc.timeouts(unary_call=TofExperiment.num_shots
-                                        * ((CALIBRATION_GAP_S if CALIBRATE else 0.2) + 4) + 120))
+                                        * ((CALIBRATION_GAP_S if CALIBRATE else 0.2) + 40) + 180))
 try:
     # Start pulling frames before ARTIQ runs; it polls Observe in the background.
     if SAVE_FRAMES:
-        # timeout is for ALL frames: every shot (~1.4 s + gap) plus OPX/ARTIQ start-up margin.
+        # timeout is for ALL frames: every shot (~1.9 s + gap) plus OPX/ARTIQ start-up margin.
+        # frames = capture_frames_async(job, count=TofExperiment.num_shots * FRAMES_PER_SHOT,
+        #                               timeout=TofExperiment.num_shots * (CALIBRATION_GAP_S + 2) + 60)
         frames = capture_frames_async(job, count=TofExperiment.num_shots * FRAMES_PER_SHOT,
-                                      timeout=TofExperiment.num_shots * (CALIBRATION_GAP_S + 2) + 60)
+                                      timeout=TofExperiment.num_shots * (CALIBRATION_GAP_S + 40) + 60,
+                                      allow_missing=True)   # one lost frame must not cost the other frames
     _start_artiq_sequence(CQT_NAA_ROOT / "experiments/tof_tweezer/tof_tweezer_run.py")
     job.wait(timeout=float("inf"))
     if job.status.trigger_error:
@@ -83,8 +106,13 @@ try:
     if SAVE_FRAMES:
         try:
             frames = frames.result(timeout=120)
+            good = [f for f in frames if f is not None]
+            if not good:
+                raise RuntimeError("no frame could be pulled")
+            # A missing frame becomes a blank one, so frames stay in shot order (shot 0 image 1, 2, 3, ...).
+            frames = [f if f is not None else np.zeros_like(np.asarray(good[0])) for f in frames]
         except Exception as e:   # a slow pixel pull must not cost the run's occupancy data
-            print(f"WARNING: frames not saved ({e})")
+            print(f"WARNING: frames not saved ({type(e).__name__}: {e})")
             frames = None
     # The OPX's qm_debug timestamps; only readable before job.stop().
     timing_rows = []
@@ -126,10 +154,43 @@ occ = occ_all[:, 0]
 np.save(out_dir / "atom_location.npy", occ)
 print(f"Saved occupancy {occ.shape} to {out_dir}")
 print("Loading probability per site:\n", occ.mean(0))
+if SAVE_FRAMES and frames is not None:
+    # Raw-counts counterpart to atom_location.npy: average just the first (loading)
+    # image of each shot, not the whole frames/ folder (calibrate_atom_classifier's
+    # "Average frame" below mixes every image in tof_list together).
+    frame_list = np.asarray(frames).reshape(-1, *np.asarray(frames).shape[-2:])
+    avg_loading_frame = frame_list[0::per_shot].mean(axis=0)
+    plot_frame(avg_loading_frame, save_path=out_dir / "average_loading_frame.png", title="Average loading frame")
+    print("Saved", out_dir / "average_loading_frame.png")
 if per_shot > 1:
-    occ_after = occ_all[:, 1]
+    # occ_after = occ_all[:, 1]
+    occ_after = occ_all[:, -1]   # the last image: after the final sorting round (= [:, 1] for one round)
     np.save(out_dir / "atom_location_after_sort.npy", occ_after)
+    if per_shot > 2:   # several rounds: keep every image's map and show how the fill grows per round
+        np.save(out_dir / "atom_location_all_images.npy", occ_all)
+        _tgt = np.rot90(np.array(TofExperiment.ATOM_TARGET_LOCATION), -1).astype(bool)
+        print("Target fill per image (before sort, after round 1, 2, ...):",
+              [round(float((occ_all[:, k].astype(bool) & _tgt).sum() / (len(occ_all) * _tgt.sum())), 3) for k in range(per_shot)])
     print("After sort, probability per site:\n", occ_after.mean(0))
+    # Target is in AOD frame; on camera AOD (r, c) is classifier (c, n-1-r), i.e. rot90(-1).
+    print("Expected target on camera:\n", np.rot90(np.array(TofExperiment.ATOM_TARGET_LOCATION), -1))
+
+    # Average loading per site before / after rearrangement, camera frame, target outlined.
+    import matplotlib.pyplot as plt
+    target_cam = np.rot90(np.array(TofExperiment.ATOM_TARGET_LOCATION), -1)
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.5), constrained_layout=True)
+    for ax, m, title in ((axes[0], occ, "before rearrangement"), (axes[1], occ_after, "after rearrangement")):
+        im = ax.imshow(m.mean(0), vmin=0, vmax=1, cmap="viridis")
+        ax.contour(np.arange(-1, target_cam.shape[1] + 1), np.arange(-1, target_cam.shape[0] + 1),
+                   np.pad(target_cam, 1), levels=[0.5], colors="red", linewidths=1.5)   # padded: closes at the edges
+        ax.set_xlim(-0.5, target_cam.shape[1] - 0.5); ax.set_ylim(target_cam.shape[0] - 0.5, -0.5)
+        ax.set_title(f"{title}\nmean {m.sum((1, 2)).mean():.1f} atoms, target fill {(m * target_cam).sum() / (len(m) * target_cam.sum()):.2f}")
+        ax.set_xlabel("classifier column"); ax.set_ylabel("classifier row")
+    fig.colorbar(im, ax=axes, label="loading probability")
+    fig.suptitle(f"{out_dir.name}  ({len(occ)} shots, red = target)")
+    fig.savefig(out_dir / "loading_before_after.png", dpi=120)
+    print("Saved", out_dir / "loading_before_after.png")
+    plt.close(fig)   # no plt.show(): it would block the latency check below until the window is closed
 
 # PNGs of the first PNG_SHOTS shots: camera frame + which sites the classifier called occupied.
 # Frames come in the same order as the occupancy maps: shot 0 frame 1, shot 0 frame 2, shot 1 ...
@@ -139,6 +200,66 @@ if SAVE_FRAMES and frames is not None and PNG_SHOTS:
     plot_frames(frame_list[:n], output_dir=out_dir / "png",
                 occupancies=occ_all.reshape(-1, plan.array_len)[:n],
                 classifier_dir=DataConfig["calibration_bundle_dir"], camera="teledyne")
+
+# Best-filled shot: its raw camera frames before / after the sort, plain (no occupancy markers).
+# Best = most target sites filled after the sort; ties -> fewest atoms left outside the target.
+if SAVE_FRAMES and frames is not None and per_shot > 1:
+    import matplotlib.pyplot as plt
+    target_cam = np.rot90(np.array(TofExperiment.ATOM_TARGET_LOCATION), -1).astype(bool)   # camera frame
+    filled = (occ_after.astype(bool) & target_cam).sum((1, 2))
+    outside = (occ_after.astype(bool) & ~target_cam).sum((1, 2))
+    best = int(np.lexsort((outside, -filled))[0])
+    frame_list = np.asarray(frames).reshape(-1, *np.asarray(frames).shape[-2:])
+    if len(frame_list) == TofExperiment.num_shots * per_shot:   # frames in shot order: shot 0 before, after, shot 1 ...
+        # pair = frame_list[best * per_shot: best * per_shot + 2]
+        pair = frame_list[[best * per_shot, best * per_shot + per_shot - 1]]   # first image and last image of the shot
+        vmin, vmax = np.percentile(pair, [1, 99.9])   # one brightness scale for both frames
+        # Target outline in pixels: fit the trap lattice (classifier calibration, one (x, y) per site,
+        # row-major) as pixel = origin + row * a_row + col * a_col, then draw the target's boundary half a
+        # site outside its edge traps -- an outline, no per-atom markers.
+        from matplotlib.transforms import Affine2D
+        _xy = np.loadtxt(Path(DataConfig["calibration_bundle_dir"]) / "atom_map.txt")
+        _n_r, _n_c = target_cam.shape
+        _rc = np.c_[np.arange(len(_xy)) // _n_c, np.arange(len(_xy)) % _n_c, np.ones(len(_xy))]   # (row, col, 1) per site
+        (_ar_x, _ac_x, _x0), (_ar_y, _ac_y, _y0) = np.linalg.lstsq(_rc, _xy, rcond=None)[0].T
+        _site_to_px = Affine2D(np.array([[_ac_x, _ar_x, _x0], [_ac_y, _ar_y, _y0], [0, 0, 1]]))   # (col, row) -> (x, y)
+        fig, axes = plt.subplots(1, 2, figsize=(10, 5.4), constrained_layout=True)
+        for ax, img, title in zip(axes, pair, ("before rearrangement", "after rearrangement")):
+            ax.imshow(img, cmap="gray", vmin=vmin, vmax=vmax)
+            _g = np.arange(-1.5, max(_n_r, _n_c) + 0.5, 0.05)   # fine site grid: square corners on the outline
+            _cell = lambda v, n: np.clip(np.round(v).astype(int), -1, n)
+            _mask = np.pad(target_cam, 1)[_cell(_g, _n_r)[:, None] + 1, _cell(_g, _n_c)[None, :] + 1].astype(float)
+            ax.contour(_g, _g, _mask, levels=[0.5], colors="#ff5050", linewidths=1.2,
+                       transform=_site_to_px + ax.transData)
+            ax.set_xlim(-0.5, img.shape[1] - 0.5); ax.set_ylim(img.shape[0] - 0.5, -0.5)
+            ax.set_title(title)
+            ax.axis("off")
+        fig.suptitle(f"{out_dir.name}: best shot {best} of {len(filled)}, "
+                     f"{filled[best]}/{target_cam.sum()} target sites filled, {outside[best]} atoms outside (red = target)")
+        fig.savefig(out_dir / "best_shot.png", dpi=150)
+        plt.close(fig)
+        print(f"Saved {out_dir / 'best_shot.png'} (shot {best}: {filled[best]}/{target_cam.sum()} filled)")
+    else:
+        print(f"WARNING: best_shot.png skipped: {len(frame_list)} frames saved, expected {TofExperiment.num_shots * per_shot}")
+
+# Chirp overshoot fix: measure the real per-segment gap from the chirp timestamps and write the
+# corrected computation_latency_cc_TofExperiment (used by the next run), like 03a_end_to_end_sorting.
+if TofExperiment.DO_SORT:
+    from amplitude_calibration import check_tweezer_computation_latency
+    from configuration import segment_length, x_tweezer_elements, y_tweezer_elements
+    # Only tones that appear in the program have a t_<element> stream: without the Y-pass, the row
+    # rebalance uses up to REBALANCE_MAX_MOVES Y tones and the row-pass just y_tweezer_1.
+    n_y = len(y_tweezer_elements) if TofExperiment.DO_Y_PASS else (
+        max(1, TofExperiment.REBALANCE_MAX_MOVES) if TofExperiment.DO_REBALANCE else 1)
+    played_elements = x_tweezer_elements + y_tweezer_elements[:n_y]
+    try:
+        timestamps = fetch_job_result(job, TofExperiment.__name__, quarc.target("opx"),
+                                      [f"t_{element}" for element in played_elements])
+        check_tweezer_computation_latency(None, played_elements, segment_length,
+                                          x_amp_calibration, y_amp_calibration, tolerance_cc=5,
+                                          file_name=TofExperiment.__name__, streams=timestamps)
+    except Exception as e:   # the run's data is already saved; a failed check must not hide that
+        print(f"WARNING: chirp latency check failed ({e})")
 
 if CALIBRATE:
     print("Calibrating atom classifier on this run's frames...")
