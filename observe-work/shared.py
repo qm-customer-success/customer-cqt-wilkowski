@@ -76,6 +76,27 @@ def select_grid(all_positions, image_center, a_row, a_col, *, n_rows, n_cols):
     return np.rint(np.vstack(chosen)).astype(np.int32)
 
 
+def refine_lattice(all_positions, image_center, a_row, a_col):
+    """Refit the lattice steps on all peaks, growing outwards from the centre.
+
+    compute_lattice_vectors can be 1-2 px off per step (seen: 15.1/13.9 px for a
+    13.0 px lattice). On a 21x21 grid that puts the outer peaks one site off, so
+    the fit is grown ring by ring and each ring is indexed with the better steps.
+    """
+    positions = np.asarray(all_positions, dtype=float)
+    origin = positions[int(np.argmin(np.linalg.norm(positions - image_center, axis=1)))]
+    basis = np.column_stack([a_row, a_col])
+    spacing = 0.5 * (np.linalg.norm(a_row) + np.linalg.norm(a_col))
+    for radius in (2.5, 4, 6, 9, 13, np.inf):   # in lattice sites
+        ij = np.rint(np.linalg.solve(basis, (positions - origin).T).T)
+        residual = np.linalg.norm(positions - origin - ij @ basis.T, axis=1)
+        use = (np.linalg.norm(positions - origin, axis=1) < radius * spacing) & (residual < 0.3 * spacing)
+        coef, *_ = np.linalg.lstsq(np.column_stack([np.ones(use.sum()), ij[use]]), positions[use], rcond=None)
+        origin, basis = coef[0], coef[1:].T
+        spacing = 0.5 * (np.linalg.norm(basis[:, 0]) + np.linalg.norm(basis[:, 1]))
+    return basis[:, 0], basis[:, 1]
+
+
 def calibrate_atom_classifier(
     image_dir,
     grid_rows=None,
@@ -122,6 +143,8 @@ def calibrate_atom_classifier(
         a_row = -a_row
     if a_col[1] < 0:
         a_col = -a_col
+    a_row, a_col = refine_lattice(all_positions, image_center, a_row, a_col)
+    print(f"Refined lattice (fit to all atoms): a_row={a_row}, a_col={a_col}")
     spacing = int(round(0.5 * (np.linalg.norm(a_row) + np.linalg.norm(a_col))))
     # extract_patches slices with round(center ± spacing/2). An odd spacing
     # lands on .5 and comes back one pixel short.
@@ -223,6 +246,7 @@ def calibrate_atom_classifier(
     plot_atom_grid(bundle, ax=axes[0])
     plot_validation_summary(metrics, ax=axes[1])
     plt.tight_layout()
+    fig.savefig(img_path.parent / "calibration_sites.png", dpi=120)   # next to frames/, in the run folder
     plt.show()
     print(bundle)
 

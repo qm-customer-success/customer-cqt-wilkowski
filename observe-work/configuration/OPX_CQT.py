@@ -12,6 +12,20 @@ from pathlib import Path
 import yaml
 import numpy as np
 from qualang_tools.units import unit
+# from app.impl.aod_move_experiment import x_amp as X_TONE_AMPLITUDE, y_amp as Y_TONE_AMPLITUDE
+# Read x_amp / y_amp out of aod_move_experiment.py as text: importing that file would import this
+# config again before it has finished loading (circular import -> "cannot import name DataConfig").
+import ast
+_aod_file = Path(__file__).resolve().parent.parent / "app" / "impl" / "aod_move_experiment.py"
+_aod_amps = {node.targets[0].id: ast.literal_eval(node.value)
+             for node in ast.parse(_aod_file.read_text()).body
+             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+             and node.targets[0].id in ("x_amp", "y_amp")}
+X_TONE_AMPLITUDE, Y_TONE_AMPLITUDE = _aod_amps["x_amp"], _aod_amps["y_amp"]
+# aod_slm_transfer_test.py sets its own amplitudes through these, for its own run only.
+import os
+X_TONE_AMPLITUDE = float(os.environ.get("AOD_X_TONE_AMPLITUDE", X_TONE_AMPLITUDE))
+Y_TONE_AMPLITUDE = float(os.environ.get("AOD_Y_TONE_AMPLITUDE", Y_TONE_AMPLITUDE))
 
 u = unit(coerce_to_integer=True)
 rng = np.random.default_rng()
@@ -76,6 +90,8 @@ MAX_TWEEZERS_PER_FEM = 16
 # Total tweezers per axis -- distributed across the available FEMs/ports.
 # 2 is subtracted for the detector and the y tweezer
 X_TWEEZERS = 7
+# aod_slm_transfer_test.py raises it for its own run only (one X tone per column in its COLS); everything else keeps 7.
+X_TWEEZERS = int(os.environ.get("AOD_X_TWEEZERS", X_TWEEZERS))
 # Y_TWEEZERS = 1
 Y_TWEEZERS = 7  # Y pass (tof_experiment.sort_columns_y) moves up to 5 atoms along Y at once; the row pass still plays only y_tweezer_1
 
@@ -118,8 +134,8 @@ all_tweezer_elements = x_tweezer_elements + y_tweezer_elements
 # Amplitude per tone (V), set here once. Every X tone uses X_TONE_AMPLITUDE, every Y tone
 # Y_TONE_AMPLITUDE. Tones on one port add up: (tones playing at once) x amplitude must stay
 # within the port's full scale, and within the RF amplifier's input limit.
-X_TONE_AMPLITUDE = 0.07
-Y_TONE_AMPLITUDE = 0.49
+# X_TONE_AMPLITUDE = 0.09
+# Y_TONE_AMPLITUDE = 0.49
 
 # Y pass (tof_experiment.sort_columns_y): one X tone holds a column while up to 5 Y tones move atoms
 # along Y. It plays its own "rampup_ypass"/"rampdown_ypass" pulses at these amplitudes:
@@ -140,7 +156,7 @@ chirp_pulse_amplitude = X_TONE_AMPLITUDE
 
 chirp_pulse_length = 0.1 * u.ms
 segment_length = 1 * u.us
-rampup_length = 600 * u.us
+rampup_length = 200 * u.us
 rampdown_length = rampup_length
 ramp_sampling_rate = 1e7
 

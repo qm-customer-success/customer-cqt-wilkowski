@@ -16,9 +16,18 @@ PARAMS_YAML_PATH = Path("experiments/tof_tweezer/tof_tweezer_sequence.yaml")
 
 # Calibration run: slow shots so every frame's pixels get pulled, skip the sort,
 # then build a new classifier bundle from this run's own frames.
-CALIBRATE =False
+CALIBRATE = True
 CALIBRATION_GAP_S = 0.2                     # > pixel-pull time (10-30 s measured in this repo)
-CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof"
+# CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof"
+# 21x21 SLM array: own folder, so the 11x11 bundle (calibration_bundle_tof) is not overwritten.
+# CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof_21x21"
+# CALIBRATION_GRID = (21, 21)   # (rows, cols) of sites the classifier is calibrated on; None = DATA_CONFIG grid
+# 15x15 AOD grid (DATA_CONFIG grid_rows/cols = 15): own folder, the 11x11 and 21x21 bundles stay untouched.
+# CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof_15x15"
+# CALIBRATION_GRID = None   # None = DATA_CONFIG grid (15x15)
+# 21x21 AOD grid (DATA_CONFIG grid_rows/cols = 21): new folder, _21x21 and _21x21_fixed stay untouched.
+CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof_21x21_aod"
+CALIBRATION_GRID = None   # None = DATA_CONFIG grid (21x21)
 # Pull every camera frame to the PC and save it (always needed for calibration).
 SAVE_FRAMES = True
 # FRAMES_PER_SHOT = 2      # readouts per shot in TofExperiment.run(): before and after the sort
@@ -46,14 +55,22 @@ import app                      # registers the contracts in app/modules/
 quarc.build(root)               # generates TofExperimentBase from app/modules/tof_experiment.py
 sys.path.insert(0, str(root)); sys.path.insert(0, str(root / ".quarc" / "build"))
 
-patch_size = calibration_patch_size(DataConfig["calibration_bundle_dir"])
-classifier_cfg = MatchedFilterConfig(calibration_dir=DataConfig["calibration_bundle_dir"], patch_size=patch_size)
+# patch_size = calibration_patch_size(DataConfig["calibration_bundle_dir"])
+# classifier_cfg = MatchedFilterConfig(calibration_dir=DataConfig["calibration_bundle_dir"], patch_size=patch_size)
+if CALIBRATE:   # no bundle at all: Observe only hands over the frames, the new bundle is built from them below
+    from quarc_observe import MockClassifierConfig, NoOpPlannerConfig
+    classifier_cfg, planner_cfg = MockClassifierConfig(), NoOpPlannerConfig()   # as capture_frames() in shared.py
+else:
+    patch_size = calibration_patch_size(DataConfig["calibration_bundle_dir"])
+    classifier_cfg = MatchedFilterConfig(calibration_dir=DataConfig["calibration_bundle_dir"], patch_size=patch_size)
+    planner_cfg = ConditionalLoadConfig()
 
 observe = quarc.module(Observe, target="opc",  # "local" has no OPNIC transport
     transport={ObserveInterface: quarc.Transport.OPNIC, FrameTransferInterface: quarc.Transport.GRPC},
     config=ObserveModuleConfig(camera_config=camera_config("teledyne"),        # teledyne camera
                                classifier_config=classifier_cfg,
-                               planner_config=ConditionalLoadConfig(), enable_latency_tracking=True,
+                               # planner_config=ConditionalLoadConfig(), enable_latency_tracking=True,
+                               planner_config=planner_cfg, enable_latency_tracking=True,
                                capture_last_frame=True))  # lets the host pull each frame's pixels
 
 from app.impl.tof_experiment import TofExperiment
@@ -129,6 +146,24 @@ out_dir = default_output_dir(__file__)   # data_local/YYYYMMDD/HHMMSS_final_tof_
 out_dir.mkdir(parents=True, exist_ok=True)
 if SAVE_FRAMES and frames is not None:
     save_frames(frames, out_dir / "frames")  # frame_0001.raw ... FRAMES_PER_SHOT per shot
+
+# Calibration run: build the new bundle from this run's frames and stop here. Everything below (occupancy maps,
+# overlays) needs a bundle, and this run had none. (Was at the end of the file; that copy is commented out.)
+if CALIBRATE:
+    if not (SAVE_FRAMES and frames is not None):
+        sys.exit("Calibration run: no frames were saved, so there is nothing to calibrate on.")
+    print("Calibrating atom classifier on this run's frames...")
+    calibrate_atom_classifier(
+        image_dir=out_dir / "frames",
+        grid_rows=CALIBRATION_GRID[0] if CALIBRATION_GRID else DataConfig.get("grid_rows", None),
+        grid_cols=CALIBRATION_GRID[1] if CALIBRATION_GRID else DataConfig.get("grid_cols", None),
+        output_dir=CALIBRATION_BUNDLE_DIR,
+    )
+    if input("Accept calibration bundle? (y/n) ").lower() == "y":
+        DataConfig["calibration_bundle_dir"] = str(CALIBRATION_BUNDLE_DIR)
+        DataConfig.save()
+        print("Accepted: next runs use", CALIBRATION_BUNDLE_DIR)
+    sys.exit(0)
 
 # Per-step timing on the OPX: time between consecutive qm_debug lines, per shot.
 steps = [r for r in timing_rows if r.get("kind") == "qm_debug" and not r["message"].startswith("empty atom")]
@@ -261,15 +296,16 @@ if TofExperiment.DO_SORT:
     except Exception as e:   # the run's data is already saved; a failed check must not hide that
         print(f"WARNING: chirp latency check failed ({e})")
 
-if CALIBRATE:
-    print("Calibrating atom classifier on this run's frames...")
-    calibrate_atom_classifier(
-        image_dir=out_dir / "frames",
-        grid_rows=DataConfig.get("grid_rows", None),
-        grid_cols=DataConfig.get("grid_cols", None),
-        output_dir=CALIBRATION_BUNDLE_DIR,
-    )
-    if input("Accept calibration bundle? (y/n) ").lower() == "y":
-        DataConfig["calibration_bundle_dir"] = str(CALIBRATION_BUNDLE_DIR)
-        DataConfig.save()
-        print("Accepted: next runs use", CALIBRATION_BUNDLE_DIR)
+# Moved up, right after the frames are saved (a calibration run stops there):
+# if CALIBRATE:
+#     print("Calibrating atom classifier on this run's frames...")
+#     calibrate_atom_classifier(
+#         image_dir=out_dir / "frames",
+#         grid_rows=DataConfig.get("grid_rows", None),
+#         grid_cols=DataConfig.get("grid_cols", None),
+#         output_dir=CALIBRATION_BUNDLE_DIR,
+#     )
+#     if input("Accept calibration bundle? (y/n) ").lower() == "y":
+#         DataConfig["calibration_bundle_dir"] = str(CALIBRATION_BUNDLE_DIR)
+#         DataConfig.save()
+#         print("Accepted: next runs use", CALIBRATION_BUNDLE_DIR)

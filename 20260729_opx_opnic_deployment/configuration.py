@@ -70,7 +70,7 @@ default_additional_files = {
 ##########################
 assert len(LF_ROW) == 1
 # Maximum set by number of cores in each LF-FEM (16), 14 if using readout.
-MAX_NUMBER_OF_TWEEZERS_PER_FEM = 4
+MAX_NUMBER_OF_TWEEZERS_PER_FEM = 11
 total_number_of_tweezers = MAX_NUMBER_OF_TWEEZERS_PER_FEM * len(LF_COL)
 combiner_rescaling = np.ones(len(LF_COL))
 # Row/Column frequencies and frequency spacing for setting tweezer separation.
@@ -98,14 +98,14 @@ end_freq_2 = int(freq_range_2[1])
 # row port (3) takes tweezer_column_location.
 _data_config = __import__("json").loads(Path("/home/opxinterfacepc/Desktop/customer-cqt-wilkowski/observe-work/configuration/DATA_CONFIG_CQT.json").read_text())
 # column_IFs = np.array(_data_config["tweezer_row_location"], dtype=float)[0:10]
-column_IFs = np.array(_data_config["tweezer_row_location"], dtype=float)[0:5]
+column_IFs = np.array(_data_config["tweezer_row_location"], dtype=float)[0:22]
 # column_IFs = freq_range_1
 # row_IFs = freq_range_1
 # row_IFs = [698e5]
 # row_IFs, column_IFs = column_IFs, row_IFs
 # row_IFs = np.linspace(start_freq_2, end_freq_2, no_of_tones)
 # row_IFs = np.linspace(start_freq_2, end_freq_2, no_of_tones_row)
-row_IFs = np.array(_data_config["tweezer_column_location"], dtype=float)[0:5]
+row_IFs = np.array(_data_config["tweezer_column_location"], dtype=float)[0:22]
 # The slices above set the array size; the tone counts follow from them.
 no_of_tones_col = len(column_IFs)
 no_of_tones_row = len(row_IFs)

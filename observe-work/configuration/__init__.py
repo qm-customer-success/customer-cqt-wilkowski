@@ -29,7 +29,9 @@ elif CURRENT_ENV == "CQT":
     from .OPX_CQT import *
 
     DATA_CONFIG_PATH = CONFIG_DIR / "DATA_CONFIG_CQT.json"
-    TELEDYNE_CONFIG_PATH = CONFIG_DIR / "TELEDYNE_CONFIG_CQT.json"
+    # TELEDYNE_CONFIG_PATH = CONFIG_DIR / "TELEDYNE_CONFIG_CQT.json"   # 11x11 array: 208 x 208 px ROI
+    # 21x21 SLM array at 8 um (13 px pitch, ~315 px across with the 14 deg tilt): 384 x 384 px ROI, same centre
+    TELEDYNE_CONFIG_PATH = CONFIG_DIR / "TELEDYNE_CONFIG_CQT_21x21.json"
     DataConfig = JSONConfig(DATA_CONFIG_PATH)
     TeledyneConfig = JSONConfig(TELEDYNE_CONFIG_PATH)
 else:

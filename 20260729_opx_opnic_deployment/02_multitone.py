@@ -100,29 +100,29 @@ def _start_artiq_sequence(runner_path) -> None:
 # # Previous edge-chirp program, kept for reference:
 
 #for square frequency to point mapping
-# with program() as PROG:
-#     with infinite_loop_():
-#     #     Top edge: row fixed at row_IFs[0], col chirps left -> right.
-        # align(row_element, col_element)
-        # play("const", row_element, duration=edge_cycles)
-        # play("const", col_element, duration=edge_cycles, chirp=(col_chirp_rate, "Hz/nsec"))
+with program() as PROG:
+    with infinite_loop_():
+    #     Top edge: row fixed at row_IFs[0], col chirps left -> right.
+        align(row_element, col_element)
+        play("const", row_element, duration=edge_cycles)
+        play("const", col_element, duration=edge_cycles, chirp=(col_chirp_rate, "Hz/nsec"))
 
-# #         # Right edge: col fixed at column_IFs[-1], row chirps top -> bottom.
-        # align(row_element, col_element)
-        # play("const", col_element, duration=edge_cycles)
-        # play("const", row_element, duration=edge_cycles, chirp=(row_chirp_rate, "Hz/nsec"))
+#         # Right edge: col fixed at column_IFs[-1], row chirps top -> bottom.
+        align(row_element, col_element)
+        play("const", col_element, duration=edge_cycles)
+        play("const", row_element, duration=edge_cycles, chirp=(row_chirp_rate, "Hz/nsec"))
+# #
+#         Bottom edge: row fixed at row_IFs[-1], col chirps right -> left.
+        align(row_element, col_element)
+        play("const", row_element, duration=edge_cycles)
+        play("const", col_element, duration=edge_cycles, chirp=(-col_chirp_rate, "Hz/nsec"))
 # # #
-# #         Bottom edge: row fixed at row_IFs[-1], col chirps right -> left.
-        # align(row_element, col_element)
-        # play("const", row_element, duration=edge_cycles)
-        # play("const", col_element, duration=edge_cycles, chirp=(-col_chirp_rate, "Hz/nsec"))
-# # # #
-# #         # Left edge: col fixed at column_IFs[0], row chirps bottom -> top.
-#         align(row_element, col_element)
-#         play("const", col_element, duration=edge_cycles)
-#         play("const", row_element, duration=edge_cycles, chirp=(-row_chirp_rate, "Hz/nsec"))
-#         play("const", row_element, duration=edge_cycles)
-# print(row_IFs)
+#         # Left edge: col fixed at column_IFs[0], row chirps bottom -> top.
+        align(row_element, col_element)
+        play("const", col_element, duration=edge_cycles)
+        play("const", row_element, duration=edge_cycles, chirp=(-row_chirp_rate, "Hz/nsec"))
+        play("const", row_element, duration=edge_cycles)
+print(row_IFs)
 
 # --- 5x5 static-grid alternative (added for the "5x5 AOD array" request) ---
 # Every row_AOD_i / col_AOD_j tone held on at once, no chirp -- the crossing of
@@ -130,14 +130,14 @@ def _start_artiq_sequence(runner_path) -> None:
 # column_IFs/row_IFs slices (currently [0:5]). Left commented so the edge-chirp
 # PROG above stays the active one; to use this instead, comment out the
 # `with program() as PROG:` block above and uncomment this one.
-with program() as PROG:
-    for i in range(1, no_of_tones_col + 1):
-        frame_rotation_2pi(phases_list_1[i - 1], f"col_AOD_{i}")
-    with infinite_loop_():
-        for i in range(1, no_of_tones_col + 1):
-            play("const", f"col_AOD_{i}")
-        for i in range(1, no_of_tones_row + 1):
-            play("const", f"row_AOD_{i}")
+# with program() as PROG:
+#     for i in range(1, no_of_tones_col + 1):
+#         frame_rotation_2pi(phases_list_1[i - 1], f"col_AOD_{i}")
+#     with infinite_loop_():
+#         for i in range(1, no_of_tones_col + 1):
+#             play("const", f"col_AOD_{i}")
+#         for i in range(1, no_of_tones_row + 1):
+#             play("const", f"row_AOD_{i}")
 
 #  Open Communication with the QOP  #
 #####################################
