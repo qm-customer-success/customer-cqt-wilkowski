@@ -89,6 +89,8 @@ MAX_TWEEZERS_PER_FEM = 16
 
 # Total tweezers per axis -- distributed across the available FEMs/ports.
 # 2 is subtracted for the detector and the y tweezer
+# X_TWEEZERS = 11
+# X_TWEEZERS = 7   # sort row pass: move success falls with tones playing at once (4 tones 0.70, 8+ ~0.38)
 X_TWEEZERS = 7
 # aod_slm_transfer_test.py raises it for its own run only (one X tone per column in its COLS); everything else keeps 7.
 X_TWEEZERS = int(os.environ.get("AOD_X_TWEEZERS", X_TWEEZERS))
@@ -122,11 +124,13 @@ NUM_Y_TWEEZERS = Y_TWEEZERS
 newman_phases_2pi = lambda N: np.arange(N) ** 2 / (2 * N)
 x_tweezer_elements = [f"x_tweezer_{i + 1}" for i in range(NUM_X_TWEEZERS)]
 # sample IFs (experiment should have more sites than the tweezers)
-x_tweezer_IFs = tweezer_column_location[0:11]
+# x_tweezer_IFs = tweezer_column_location[0:11]
+x_tweezer_IFs = tweezer_column_location[0:NUM_X_TWEEZERS]   # one start IF per element, follows X_TWEEZERS
 x_tweezer_phases = newman_phases_2pi(NUM_X_TWEEZERS)
 y_tweezer_elements = [f"y_tweezer_{i + 1}" for i in range(NUM_Y_TWEEZERS)]
 # sample IFs (experiment should have more sites than the tweezers)
-y_tweezer_IFs = tweezer_row_location[0:11]
+# y_tweezer_IFs = tweezer_row_location[0:11]
+y_tweezer_IFs = tweezer_row_location[0:NUM_Y_TWEEZERS]   # one start IF per element, follows Y_TWEEZERS
 y_tweezer_phases = newman_phases_2pi(NUM_Y_TWEEZERS)
 
 all_tweezer_elements = x_tweezer_elements + y_tweezer_elements
@@ -134,16 +138,17 @@ all_tweezer_elements = x_tweezer_elements + y_tweezer_elements
 # Amplitude per tone (V), set here once. Every X tone uses X_TONE_AMPLITUDE, every Y tone
 # Y_TONE_AMPLITUDE. Tones on one port add up: (tones playing at once) x amplitude must stay
 # within the port's full scale, and within the RF amplifier's input limit.
-# X_TONE_AMPLITUDE = 0.09
-# Y_TONE_AMPLITUDE = 0.49
+# The environment still wins: aod_slm_transfer_test.py sets its X_AMP / Y_AMP there for its own run only.
+X_TONE_AMPLITUDE = float(os.environ.get("AOD_X_TONE_AMPLITUDE", 0.08))
+Y_TONE_AMPLITUDE = float(os.environ.get("AOD_Y_TONE_AMPLITUDE", 0.47))
 
 # Y pass (tof_experiment.sort_columns_y): one X tone holds a column while up to 5 Y tones move atoms
 # along Y. It plays its own "rampup_ypass"/"rampdown_ypass" pulses at these amplitudes:
 # 5 Y tones share the Y port (5 x 0.09 V = 0.45 V, under 0.49 V with room for the amplitude
 # calibration); the lone X tone is raised so X x Y (0.35 x 0.09) stays close to the row pass's
 # 0.07 x 0.5 tweezer depth. 0.35 V on the X port = the most the row pass already puts there (5 x 0.07).
-YPASS_X_TONE_AMPLITUDE = 0.49
-YPASS_Y_TONE_AMPLITUDE = 0.07
+YPASS_X_TONE_AMPLITUDE = 0.47
+YPASS_Y_TONE_AMPLITUDE = 0.08
 
 # Older names, still read by 03a_end_to_end_sorting.py and minimal_jerk.py.
 x_tweezer_max_amplitude = X_TONE_AMPLITUDE
@@ -154,7 +159,7 @@ chirp_pulse_amplitude = X_TONE_AMPLITUDE
 # Pulse settings #
 ##################
 
-chirp_pulse_length = 0.1 * u.ms
+chirp_pulse_length = 0.5 * u.ms
 segment_length = 1 * u.us
 rampup_length = 200 * u.us
 rampdown_length = rampup_length

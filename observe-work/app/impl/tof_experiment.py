@@ -54,9 +54,32 @@ class TofExperiment(TofExperimentBase):
     # lines go up/down to lines with holes (sort_rows_rebalance, before the row-pass). Without this a
     # full column's / line's extra atoms are never used. False -> exactly the original sort.
     DO_REBALANCE = True
+    # Skip the sort of a shot whose FIRST image has fewer atoms than this (the shot still runs:
+    # ARTIQ's timing is fixed, so every image is still read out, just no moves). None = the number
+    # of target sites (not enough atoms to fill the target); 0 = never skip.
+    MIN_LOADED_ATOMS = None
+    # Round 2+: row pass -> rebalance -> row pass (instead of rebalance -> row pass). The first row pass moves
+    # the short lines' own spares into the target, which frees their sites in the spare columns for the
+    # rebalance to drop atoms on. Needs DO_REBALANCE, LANE_SORT and DO_EJECT = False; else the old order.
+    ROW_PASS_BEFORE_REBALANCE = False
+
     # Most atoms one rebalance batch moves per line/column. Every possible move is a separate chirp
     # copied into the QUA program, so 7 (all tones) made the program too big to compile in 120 s.
-    REBALANCE_MAX_MOVES = 3
+    REBALANCE_MAX_MOVES = 10
+    # Y tones of sort_rows_rebalance (spare columns: atoms up/down into lines short of atoms). Its bookkeeping
+    # is in QUA loops and its X tone is a plain hold, so only these Y chirps grow the program.
+    RB_Y_TONES = 5
+    # Row pass batches per line, one image (sort_rows_multipass): each batch moves up to X_TWEEZERS atoms,
+    # then the next batch fills the following targets, assuming the previous batch worked. 1 = sort_rows().
+    # ROW_PASSES = 2   # with 10 tones the 2-batch program did not compile in 10 min
+    ROW_PASSES = 1
+    # True: sort_rows_lane (atoms on a target stay put; spares travel half a row aside, between the rows, to the
+    # holes). False: the original sort_rows.
+    LANE_SORT = True
+    LANE_SHIFT_TIME_US = 50   # time of each half-row Y shift (aside, and back); the X move keeps chirp_pulse_length
+    # X tone phases, set once at the start: "optimised" = searched for the first X_TWEEZERS target columns
+    # (cached in data_local/optimised_phases.json, as aod_slm_transfer_test), "newman" = the old default.
+    X_PHASES = "optimised"
     EJECT_SITES = 2   # ejected atoms are released at least this many column spacings past the array edge
     # Simple sort (sort_one_row): only row SORT_ROW, and only these moves, (from column, to column).
     # Each move uses its own X tone (needs X_TWEEZERS >= len(MOVES) in OPX_CQT.py).
@@ -110,6 +133,7 @@ class TofExperiment(TofExperimentBase):
         # sort_columns_y: per X column, the atom lines, the chosen window and the moves.
         n = self.plan.nb_of_rows
         self.round = declare(int)                     # sort_rounds: current round
+        self.skip_shot = declare(bool, value=False)   # image 1 had < MIN_LOADED_ATOMS atoms: no sort this shot
         self.yp_c = declare(int)                      # X column being sorted
         self.yp_r = declare(int)                      # loop index over Y lines
         self.yp_j = declare(int)                      # loop index inside a window
@@ -141,6 +165,26 @@ class TofExperiment(TofExperimentBase):
         self.rp_cols = declare(int, size=n)           # X columns holding an atom, ascending
         self.rp_src = declare(int, size=len(x_tweezer_elements))
         self.rp_dst = declare(int, size=len(x_tweezer_elements))
+        # sort_rows_multipass: target columns of every AOD line (padded to n per line), their count per line,
+        # and per batch: atoms in place (prefix), atoms/targets used, and which tones move.
+        # Only declared when used: unused arrays (mp_tgt is n*n) still go into the program the OPX compiles.
+        if self.ROW_PASSES > 1:
+            tgt_cols = [[c for c in range(n) if self.plan.atom_target_list[r][c]] for r in range(n)]
+            self.mp_tgt = declare(int, value=[c for cols in tgt_cols for c in cols + [0] * (n - len(cols))])
+            self.mp_nt = declare(int, value=[len(cols) for cols in tgt_cols])
+            self.mp_cols = declare(int, size=n + 1)       # +1: the prefix loop reads one past the last atom
+            self.mp_pass = declare(int)
+            self.mp_t = declare(int)                      # tones used in this batch
+            self.mp_lim = declare(int)                    # right-movers must land left of this column
+            self.mp_N = declare(int)
+            self.mp_go = declare(bool, size=len(x_tweezer_elements))
+            self.mp_f0 = declare(int, size=len(x_tweezer_elements))   # Hz: start frequency per tone
+            self.mp_df = declare(int, size=len(x_tweezer_elements))   # Hz: detuning to the target per tone
+            self.mp_site = declare(int)                   # classifier site being updated
+            self.mp_base = declare(int)                   # line * n: start of this line in mp_tgt
+            self.mp_a = declare(int)                      # atom column j
+            self.mp_b = declare(int)                      # target column j
+            self.mp_ok = declare(bool)
         self.ej_n = declare(int)                      # atoms picked for this eject round
         self.ej_lo = declare(int)                     # surplus = columns < ej_lo or > ej_hi on this line
         self.ej_hi = declare(int)
@@ -163,12 +207,33 @@ class TofExperiment(TofExperimentBase):
         self.rb_ns = declare(int)                     # spare atoms found on this line / column
         self.rb_nd = declare(int)                     # free destinations found on this line / column
         self.rb_k = declare(int)                      # moves = min(ns, nd)
+        self.rb_j = declare(int)                      # loop index over the k moves
+        self.rb_pass = declare(int)                   # ROW_PASS_BEFORE_REBALANCE: pass 0 row pass, pass 1 rebalance + row pass
+        self.rb_passes = declare(int)
         self.rb_src = declare(int, size=n)            # source column (or line), ascending
         self.rb_dst = declare(int, size=n)            # destination column (or line), ascending
+        # sort_rows_lane: empty target columns of the current line, and how many
+        self.lane_holes = declare(int, size=n)
+        self.lane_nh = declare(int)
+        self.lane_i = declare(int)                    # index along the line being planned
+        # sort_columns_y_lane: 1 = AOD line holding any target site
+        self.lane_line = declare(int, value=[int(any(row)) for row in self.plan.atom_target_list])
 
     def run(self):
-        for index, element in enumerate(x_tweezer_elements):     
-            frame_rotation_2pi(float(x_tweezer_phases[index]), element)
+        # for index, element in enumerate(x_tweezer_elements):
+        #     frame_rotation_2pi(float(x_tweezer_phases[index]), element)
+        x_phases = x_tweezer_phases
+        if self.X_PHASES == "optimised":
+            from app.impl.aod_slm_transfer_experiment import cached_optimised_phases_2pi, multitone_peak
+            # the comb a full batch drops onto: tone k on target column c0 + k
+            c0 = min(c for row in self.plan.atom_target_list for c, t in enumerate(row) if t)
+            freqs = self.plan.column_IFs[c0:c0 + len(x_tweezer_elements)]
+            x_phases = cached_optimised_phases_2pi(freqs)
+            print(f"X tone phases (optimised for target columns {c0}-{c0 + len(freqs) - 1}): "
+                  f"peak {multitone_peak(freqs, x_phases):.2f} x one tone "
+                  f"(Newman {multitone_peak(freqs, x_tweezer_phases):.2f})")
+        for index, element in enumerate(x_tweezer_elements):
+            frame_rotation_2pi(float(x_phases[index]), element)
         for index, element in enumerate(y_tweezer_elements):
             frame_rotation_2pi(float(y_tweezer_phases[index]), element)
         wait(int(5e9 / 4), "artiq_trigger")
@@ -200,13 +265,16 @@ class TofExperiment(TofExperimentBase):
                 qm_debug(INFO, "frame 1 classified, empty sites=", self.num_actions)
                 self.populate_atom_locations()
                 qm_debug(INFO, "occupancy loaded", self.n)
-                if self.DO_SORT:
-                    # No rebalance here: with only one image pair (SORT_ROUNDS == 1) there is no
-                    # next round to pick up a relocated atom, so it would just sit wherever this
-                    # pass left it. Rebalance only earns its keep between rounds (sort_rounds()).
-                    self._sort_once()
-                    # self.sort_one_row()   # AOD off during loading; picks atoms up from the static traps
-                    # self.sort_one_row_held()
+                assign(self.skip_shot, (self.plan.array_len - self.num_actions) < self._min_loaded_atoms())
+                with if_(~self.skip_shot):   # too few atoms in image 1: no moves this shot
+                    if self.DO_SORT:
+                        # (Now _sort_once does run the row rebalance: the row pass right after it uses the moved atoms.)
+                        # No rebalance here: with only one image pair (SORT_ROUNDS == 1) there is no
+                        # next round to pick up a relocated atom, so it would just sit wherever this
+                        # pass left it. Rebalance only earns its keep between rounds (sort_rounds()).
+                        self._sort_once()
+                        # self.sort_one_row()   # AOD off during loading; picks atoms up from the static traps
+                        # self.sort_one_row_held()
                 qm_debug(INFO, "sort done", self.n)
                 self.observe.arm()   # every start_readout() needs its own arm(); without it h2 returns -2
                 wait_for_trigger("y_tweezer_1")   # ARTIQ: shot done (image 2 taken, MOT unloaded)
@@ -272,6 +340,12 @@ class TofExperiment(TofExperimentBase):
             target_frequencies_full=target_frequencies_full,
             target_frequencies_1d=target_frequencies_1d,
         )
+    def _min_loaded_atoms(self):
+        """MIN_LOADED_ATOMS, or the number of target sites when it is None."""
+        if self.MIN_LOADED_ATOMS is None:
+            return int(sum(self.plan.atom_target_1d))
+        return int(self.MIN_LOADED_ATOMS)
+
     def populate_atom_locations(self):
         with for_(self.i, 0, self.i < self.plan.array_len, self.i + 1):
             assign(self.atom_location_full_qua[self.i], 1)
@@ -418,11 +492,24 @@ class TofExperiment(TofExperimentBase):
         between two calls without duplicating this pair."""
         if self.DO_Y_PASS:
             self.sort_columns_y()   # fill the target lines along Y first
+        if self.DO_REBALANCE:
+            self.sort_rows_rebalance()   # spare columns: atoms up/down into lines short of atoms, for the row pass
         if self.DO_EJECT:
             self.sort_rows_windowed()   # leftovers kept outside the target block
             self.eject_surplus()        # every atom not on a target thrown off the array
         else:
-            self.sort_rows()   # full row-by-row sort
+            # self.sort_rows()   # full row-by-row sort
+            # self.sort_rows_multipass() if self.ROW_PASSES > 1 else self.sort_rows()   # full row-by-row sort
+            self._row_pass()
+
+    def _row_pass(self):
+        """The row pass selected by LANE_SORT / ROW_PASSES."""
+        if self.LANE_SORT:
+            self.sort_rows_lane()
+        elif self.ROW_PASSES > 1:
+            self.sort_rows_multipass()
+        else:
+            self.sort_rows()
 
     def _rebalance_budget(self, i):
         """take[i] = spare atoms (off - need), room[i] = holes its own atoms can't fill (need - off)."""
@@ -438,10 +525,14 @@ class TofExperiment(TofExperimentBase):
         assign(self.rb_k, self.rb_ns)
         with if_(self.rb_nd < self.rb_ns):
             assign(self.rb_k, self.rb_nd)
-        for k in range(cap):
-            with if_(self.rb_k > k):
-                assign(self.rb_take[self.rb_src[k]], self.rb_take[self.rb_src[k]] - 1)
-                assign(self.rb_room[self.rb_dst[k]], self.rb_room[self.rb_dst[k]] - 1)
+        # for k in range(cap):
+        #     with if_(self.rb_k > k):
+        #         assign(self.rb_take[self.rb_src[k]], self.rb_take[self.rb_src[k]] - 1)
+        #         assign(self.rb_room[self.rb_dst[k]], self.rb_room[self.rb_dst[k]] - 1)
+        # QUA loop: one copy in the program, not one per tone (rb_k <= cap already)
+        with for_(self.rb_j, 0, self.rb_j < self.rb_k, self.rb_j + 1):
+            assign(self.rb_take[self.rb_src[self.rb_j]], self.rb_take[self.rb_src[self.rb_j]] - 1)
+            assign(self.rb_room[self.rb_dst[self.rb_j]], self.rb_room[self.rb_dst[self.rb_j]] - 1)
 
     def sort_columns_rebalance(self):
         """Round 2+, before the Y-pass: move spare atoms sideways into target columns that have holes.
@@ -488,17 +579,23 @@ class TofExperiment(TofExperimentBase):
                 self._rebalance_pair(nx)
 
                 with if_(self.rb_k > 0):
-                    align()
-                    play_minimal_jerk_chirp(y_tweezer_elements[0], self.row_frequencies_qua[self.rp_r], 0,
-                                            segment_length, number_of_segments, amp_calibration=self.y_amp_calibration)
-                    for k in range(nx):
-                        with if_(self.rb_k > k):
-                            play_minimal_jerk_chirp(
-                                x_tweezer_elements[k],
-                                self.column_frequencies_qua[self.rb_src[k]],
-                                self.column_frequencies_qua[self.rb_dst[k]] - self.column_frequencies_qua[self.rb_src[k]],
-                                segment_length, number_of_segments, amp_calibration=self.x_amp_calibration)
-                    align(*all_tweezer_elements, "detector")
+                    if self.LANE_SORT:   # Y tone holding the line steps half a row aside while X moves
+                        cols = self.column_frequencies_qua
+                        self._lane_move(y_tweezer_elements[0], self.row_frequencies_qua[self.rp_r],
+                                        self._half_spacing(self.plan.row_IFs), x_tweezer_elements[:nx],
+                                        lambda k: cols[self.rb_src[k]], lambda k: cols[self.rb_dst[k]], self.rb_k)
+                    else:
+                        align()
+                        play_minimal_jerk_chirp(y_tweezer_elements[0], self.row_frequencies_qua[self.rp_r], 0,
+                                                segment_length, number_of_segments, amp_calibration=self.y_amp_calibration)
+                        for k in range(nx):
+                            with if_(self.rb_k > k):
+                                play_minimal_jerk_chirp(
+                                    x_tweezer_elements[k],
+                                    self.column_frequencies_qua[self.rb_src[k]],
+                                    self.column_frequencies_qua[self.rb_dst[k]] - self.column_frequencies_qua[self.rb_src[k]],
+                                    segment_length, number_of_segments, amp_calibration=self.x_amp_calibration)
+                        align(*all_tweezer_elements, "detector")
                     for k in range(nx):
                         with if_(self.rb_k > k):
                             assign(occ[site(self.rb_src[k], self.rp_r)], 0)
@@ -519,7 +616,8 @@ class TofExperiment(TofExperimentBase):
 
         n = self.plan.nb_of_cols
         t0, t1, c0, c1 = self._target_block()
-        ny = min(len(y_tweezer_elements), self.REBALANCE_MAX_MOVES)
+        # ny = min(len(y_tweezer_elements), self.REBALANCE_MAX_MOVES)
+        ny = min(len(y_tweezer_elements), self.RB_Y_TONES)
         occ = self.atom_location_full_qua
         site = lambda col, line: col * n + (n - 1) - line
 
@@ -553,25 +651,45 @@ class TofExperiment(TofExperimentBase):
                 self._rebalance_pair(ny)
 
                 with if_(self.rb_k > 0):
-                    align()
-                    play_minimal_jerk_chirp(x_tweezer_elements[0], self.column_frequencies_qua[self.rp_c], 0,
-                                            segment_length, number_of_segments, amp_calibration=self.x_amp_calibration,
-                                            ramp_suffix="_ypass", tone_amplitude=YPASS_X_TONE_AMPLITUDE)
-                    for k in range(ny):
-                        with if_(self.rb_k > k):
-                            play_minimal_jerk_chirp(
-                                y_tweezer_elements[k],
-                                self.row_frequencies_qua[self.rb_src[k]],
-                                self.row_frequencies_qua[self.rb_dst[k]] - self.row_frequencies_qua[self.rb_src[k]],
-                                segment_length, number_of_segments, amp_calibration=self.y_amp_calibration,
-                                ramp_suffix="_ypass", tone_amplitude=YPASS_Y_TONE_AMPLITUDE)
-                    align(*all_tweezer_elements, "detector")
-                    for k in range(ny):
-                        with if_(self.rb_k > k):
-                            assign(occ[site(self.rp_c, self.rb_src[k])], 0)
-                    for k in range(ny):
-                        with if_(self.rb_k > k):
-                            assign(occ[site(self.rp_c, self.rb_dst[k])], 1)
+                    if self.LANE_SORT:   # X tone holding the column steps half a column aside while Y moves
+                        rows = self.row_frequencies_qua
+                        self._lane_move(x_tweezer_elements[0], self.column_frequencies_qua[self.rp_c],
+                                        self._half_spacing(self.plan.column_IFs), y_tweezer_elements[:ny],
+                                        lambda k: rows[self.rb_src[k]], lambda k: rows[self.rb_dst[k]], self.rb_k,
+                                        "_ypass")
+                    else:
+                        align()
+                        # play_minimal_jerk_chirp(x_tweezer_elements[0], self.column_frequencies_qua[self.rp_c], 0,
+                        #                         segment_length, number_of_segments, amp_calibration=self.x_amp_calibration,
+                        #                         ramp_suffix="_ypass", tone_amplitude=YPASS_X_TONE_AMPLITUDE)
+                        # X tone only holds the column (detuning 0): plain ramp up / hold / ramp down, no chirp loop.
+                        # Hold = the Y chirp's full real-time length, so X never ramps down before the Y tones do.
+                        update_frequency(x_tweezer_elements[0], self.column_frequencies_qua[self.rp_c])
+                        play("rampup_ypass", x_tweezer_elements[0])
+                        play("hold", x_tweezer_elements[0], duration=number_of_segments * segment_length // 4)
+                        play("rampdown_ypass", x_tweezer_elements[0])
+                        ramp_to_zero(x_tweezer_elements[0])
+                        for k in range(ny):
+                            with if_(self.rb_k > k):
+                                play_minimal_jerk_chirp(
+                                    y_tweezer_elements[k],
+                                    self.row_frequencies_qua[self.rb_src[k]],
+                                    self.row_frequencies_qua[self.rb_dst[k]] - self.row_frequencies_qua[self.rb_src[k]],
+                                    segment_length, number_of_segments, amp_calibration=self.y_amp_calibration,
+                                    ramp_suffix="_ypass", tone_amplitude=YPASS_Y_TONE_AMPLITUDE,
+                                    timestamps=False)   # no latency-check stream: keeps the compile under the OPX limit
+                        align(*all_tweezer_elements, "detector")
+                    # for k in range(ny):
+                    #     with if_(self.rb_k > k):
+                    #         assign(occ[site(self.rp_c, self.rb_src[k])], 0)
+                    # for k in range(ny):
+                    #     with if_(self.rb_k > k):
+                    #         assign(occ[site(self.rp_c, self.rb_dst[k])], 1)
+                    # QUA loops: clear every source first, then set every destination
+                    with for_(self.rb_j, 0, self.rb_j < self.rb_k, self.rb_j + 1):
+                        assign(occ[site(self.rp_c, self.rb_src[self.rb_j])], 0)
+                    with for_(self.rb_j, 0, self.rb_j < self.rb_k, self.rb_j + 1):
+                        assign(occ[site(self.rp_c, self.rb_dst[self.rb_j])], 1)
 
     def sort_columns_y(self):
         """Y pass, before sort_rows: in every X column, move atoms along Y into the target lines.
@@ -589,6 +707,8 @@ class TofExperiment(TofExperimentBase):
         """
         from configuration import YPASS_X_TONE_AMPLITUDE, YPASS_Y_TONE_AMPLITUDE
 
+        if self.LANE_SORT:   # atoms on target lines stay; spares move in the half-column lane
+            return self.sort_columns_y_lane()
         plan = self.plan
         n = plan.nb_of_cols
         lines = [r for r in range(plan.nb_of_rows) if any(plan.atom_target_list[r])]
@@ -689,28 +809,51 @@ class TofExperiment(TofExperimentBase):
             qm_debug(INFO, "frame classified, empty sites=", self.num_actions)
             self.populate_atom_locations()
             qm_debug(INFO, "occupancy loaded", self.round)
-            if self.DO_SORT:
-                if self.DO_REBALANCE:
-                    # From round 2 on, off the image just taken (what the previous sort actually
-                    # achieved): spares of full columns go sideways to columns with holes; the
-                    # Y-pass below pulls them in.
-                    with if_(self.round > 0):
-                        self.sort_columns_rebalance()
-                if self.DO_Y_PASS:
-                    self.sort_columns_y()
-                    qm_debug(INFO, "y pass done", self.round)
-                if self.DO_REBALANCE:
-                    # Spares of full target lines go up/down to lines with holes; the row-pass
-                    # below pushes them in.
-                    with if_(self.round > 0):
-                        self.sort_rows_rebalance()
-                if self.DO_EJECT:
-                    self.sort_rows_windowed()
-                    qm_debug(INFO, "row pass done", self.round)
-                    with if_(self.round == self.SORT_ROUNDS - 1):   # last round only: keep the reservoir until then
-                        self.eject_surplus()
-                else:
-                    self.sort_rows()
+            with if_(self.round == 0):   # image 1 decides for the whole shot
+                assign(self.skip_shot, (self.plan.array_len - self.num_actions) < self._min_loaded_atoms())
+            with if_(~self.skip_shot):   # too few atoms in image 1: no moves this shot, images still read
+                if self.DO_SORT:
+                    # if self.DO_REBALANCE:
+                    # Only with the Y-pass: without it, the atoms moved sideways here stay on non-target lines.
+                    if self.DO_REBALANCE and self.DO_Y_PASS:
+                        # From round 2 on, off the image just taken (what the previous sort actually
+                        # achieved): spares of full columns go sideways to columns with holes; the
+                        # Y-pass below pulls them in.
+                        with if_(self.round > 0):
+                            self.sort_columns_rebalance()
+                    if self.DO_Y_PASS:
+                        self.sort_columns_y()
+                        qm_debug(INFO, "y pass done", self.round)
+                    if self.ROW_PASS_BEFORE_REBALANCE and self.DO_REBALANCE and self.LANE_SORT and not self.DO_EJECT:
+                        # Round 1: one row pass. Round 2+: row pass, rebalance, row pass. A QUA loop, so the
+                        # row pass is in the program once (a second copy would make it compile much slower).
+                        assign(self.rb_passes, 1)
+                        with if_(self.round > 0):
+                            assign(self.rb_passes, 2)
+                        with for_(self.rb_pass, 0, self.rb_pass < self.rb_passes, self.rb_pass + 1):
+                            with if_(self.rb_pass > 0):
+                                self.sort_rows_rebalance()
+                            self._row_pass()
+                    else:
+                        if self.DO_REBALANCE:
+                            # Spares of full target lines go up/down to lines with holes; the row-pass
+                            # below pushes them in.
+                            # with if_(self.round > 0):
+                            #     self.sort_rows_rebalance()
+                            # every round: the row-pass right after uses the moved atoms in the same round
+                            # self.sort_rows_rebalance()
+                            # Round 2+ only: round 1 goes straight to the row pass.
+                            with if_(self.round > 0):
+                                self.sort_rows_rebalance()
+                        if self.DO_EJECT:
+                            self.sort_rows_windowed()
+                            qm_debug(INFO, "row pass done", self.round)
+                            with if_(self.round == self.SORT_ROUNDS - 1):   # last round only: keep the reservoir until then
+                                self.eject_surplus()
+                        else:
+                            # self.sort_rows()
+                            # self.sort_rows_multipass() if self.ROW_PASSES > 1 else self.sort_rows()
+                            self._row_pass()
             qm_debug(INFO, "sort done", self.round)
             self.observe.arm()   # every start_readout() needs its own arm()
         wait_for_trigger("y_tweezer_1")   # ARTIQ: shot done (last image taken, MOT unloaded)
@@ -879,6 +1022,235 @@ class TofExperiment(TofExperimentBase):
                         with if_(self.ej_n > j):
                             assign(occ[site(self.ej_c[j], self.rp_r)], 0)
 
+    def sort_rows_multipass(self):
+        """Row pass like sort_rows (k-th atom -> k-th target), in up to ROW_PASSES batches per line, one image.
+
+        A batch takes up to X_TWEEZERS moves: left-movers from the left first, then right-movers from the
+        right, so no moving atom passes or lands on one that stays this batch. A right-mover that would
+        reach an atom with no target (it never moves) is left out. Moved atoms are marked in the occupancy
+        (assumed success: failures only show on the next image). Atoms already in place get no tone.
+        Same chirp copies as sort_rows: the batches run in a QUA loop.
+        """
+        plan = self.plan
+        n = plan.nb_of_cols
+        nx = len(x_tweezer_elements)
+        occ = self.atom_location_full_qua
+        site = lambda col, line: col * n + (n - 1) - line   # AOD (line, col) -> classifier site
+
+        with for_(self.rp_r, 0, self.rp_r < n, self.rp_r + 1):
+            with for_(self.mp_pass, 0, self.mp_pass < self.ROW_PASSES, self.mp_pass + 1):
+                # atoms on this line, ascending column
+                assign(self.rp_m, 0)
+                with for_(self.rp_c, 0, self.rp_c < n, self.rp_c + 1):
+                    with if_(occ[site(self.rp_c, self.rp_r)] == 1):
+                        assign(self.mp_cols[self.rp_m], self.rp_c)
+                        assign(self.rp_m, self.rp_m + 1)
+                assign(self.mp_N, self.rp_m)
+                with if_(self.mp_nt[self.rp_r] < self.mp_N):
+                    assign(self.mp_N, self.mp_nt[self.rp_r])
+                assign(self.mp_base, self.rp_r * n)   # this line's block in mp_tgt
+                # atom j -> target j (j < N); left-movers first, ascending
+                assign(self.mp_t, 0)
+                with for_(self.rp_j, 0, self.rp_j < self.mp_N, self.rp_j + 1):
+                    assign(self.mp_a, self.mp_cols[self.rp_j])
+                    assign(self.mp_b, self.mp_tgt[self.mp_base + self.rp_j])
+                    with if_(self.mp_t < nx):
+                        with if_(self.mp_a > self.mp_b):
+                            assign(self.rp_src[self.mp_t], self.mp_a)
+                            assign(self.rp_dst[self.mp_t], self.mp_b)
+                            assign(self.mp_t, self.mp_t + 1)
+                # then right-movers, descending; each one left out becomes a wall for those left of it
+                assign(self.mp_lim, n)
+                with if_(self.rp_m > self.mp_N):
+                    assign(self.mp_lim, self.mp_cols[self.mp_N])   # first atom without a target
+                # counting up with j = N-1-i (no counting-down loop)
+                with for_(self.rp_s, 0, self.rp_s < self.mp_N, self.rp_s + 1):
+                    assign(self.rp_j, self.mp_N - 1 - self.rp_s)
+                    assign(self.mp_a, self.mp_cols[self.rp_j])
+                    assign(self.mp_b, self.mp_tgt[self.mp_base + self.rp_j])
+                    with if_(self.mp_a < self.mp_b):
+                        assign(self.mp_ok, False)
+                        with if_(self.mp_t < nx):
+                            with if_(self.mp_b < self.mp_lim):
+                                assign(self.mp_ok, True)
+                        with if_(self.mp_ok):
+                            assign(self.rp_src[self.mp_t], self.mp_a)
+                            assign(self.rp_dst[self.mp_t], self.mp_b)
+                            assign(self.mp_t, self.mp_t + 1)
+                        with else_():
+                            assign(self.mp_lim, self.mp_a)
+                assign(self.rp_any, self.mp_t > 0)
+                for k in range(nx):
+                    assign(self.mp_go[k], self.mp_t > k)
+                    # plain per-tone start/detuning, as sort_rows: the chirp loop re-reads the detuning every segment
+                    with if_(self.mp_go[k]):
+                        assign(self.mp_f0[k], self.column_frequencies_qua[self.rp_src[k]])
+                        assign(self.mp_df[k], self.column_frequencies_qua[self.rp_dst[k]] - self.mp_f0[k])
+
+                # same play pattern as sort_rows: unconditional align, each tone guarded on its own
+                align()
+                for k in range(nx):
+                    with if_(self.mp_go[k]):
+                        play_minimal_jerk_chirp(x_tweezer_elements[k], self.mp_f0[k], self.mp_df[k],
+                                                segment_length, number_of_segments, amp_calibration=self.x_amp_calibration)
+                with if_(self.rp_any):
+                    play_minimal_jerk_chirp(y_tweezer_elements[0], self.row_frequencies_qua[self.rp_r], 0,
+                                            segment_length, number_of_segments, amp_calibration=self.y_amp_calibration)
+                align(*all_tweezer_elements, "detector")
+                # sources emptied first, then destinations filled (a source can be another's destination)
+                for k in range(nx):
+                    with if_(self.mp_go[k]):
+                        assign(self.mp_site, site(self.rp_src[k], self.rp_r))
+                        assign(occ[self.mp_site], 0)
+                for k in range(nx):
+                    with if_(self.mp_go[k]):
+                        assign(self.mp_site, site(self.rp_dst[k], self.rp_r))
+                        assign(occ[self.mp_site], 1)
+
+    def _lane_glide(self, element, start_frequency, detuning, segments=number_of_segments):
+        """Minimal-jerk frequency move of a tone that is already on; takes segments * segment_length.
+
+        Frequency is stepped, phase-continuous, so the tone ends exactly on start + detuning. The shape is
+        computed / 16 because the QUA fixed type stops at 8 (10s^3 would overflow), then shifted back by << 4.
+        """
+        step = 1 / segments
+        tau, shape = declare(fixed), declare(fixed)
+        f0, df, frequency = declare(int), declare(int), declare(int)
+        assign(f0, start_frequency)
+        assign(df, detuning)
+        with for_(tau, step, tau < 1 - 0.5 * step, tau + step):
+            assign(shape, tau * tau * tau * (0.625 + tau * (-0.9375 + 0.375 * tau)))
+            assign(frequency, f0 + (Cast.mul_int_by_fixed(df, shape) << 4))
+            update_frequency(element, frequency, keep_phase=True)
+            play("hold", element, duration=segment_length // 4)
+        assign(frequency, f0 + df)
+        update_frequency(element, frequency, keep_phase=True)
+        play("hold", element, duration=segment_length // 4)
+
+    def _lane_best_start(self, sliding, n_sliding, other, other_start, result):
+        """Start index in `sliding` whose rp_k consecutive entries are closest to other[other_start:]."""
+        assign(self.rp_best, 100000)
+        assign(result, 0)
+        with for_(self.rp_s, 0, self.rp_s <= n_sliding - self.rp_k, self.rp_s + 1):
+            assign(self.rp_cost, 0)
+            with for_(self.rp_j, 0, self.rp_j < self.rp_k, self.rp_j + 1):
+                assign(self.rp_cost, self.rp_cost + Math.abs(sliding[self.rp_s + self.rp_j] - other[other_start + self.rp_j]))
+            with if_(self.rp_cost < self.rp_best):
+                assign(self.rp_best, self.rp_cost)
+                assign(result, self.rp_s)
+
+    @staticmethod
+    def _half_spacing(IFs):
+        """Half the mean tone spacing (Hz): the lane between two rows / columns."""
+        return int(round((IFs[-1] - IFs[0]) / (len(IFs) - 1) / 2))
+
+    def _lane_move(self, holder, holder_frequency, half, movers, source, destination, count, ramp=""):
+        """Move `count` atoms along a line in the lane half a site beside it, past the atoms that stay.
+
+        holder: the one tone on the other axis that holds the line; movers[k] carries an atom from
+        source(k) to destination(k) (QUA frequencies). Ramp up -> holder steps aside by `half` ->
+        movers travel (chirp_pulse_length) -> holder steps back -> ramp down. Tones are sticky, so they
+        hold during align(). ramp="_ypass" uses the Y-pass ramp amplitudes (column moves).
+        """
+        shift_segments = int(round(self.LANE_SHIFT_TIME_US * 1000 / segment_length))
+        assert shift_segments >= 2, "LANE_SHIFT_TIME_US is too short for a minimal-jerk move"
+        align()
+        update_frequency(holder, holder_frequency)
+        play("rampup" + ramp, holder)
+        for k, element in enumerate(movers):
+            with if_(count > k):
+                update_frequency(element, source(k))
+                play("rampup" + ramp, element)
+        align(*all_tweezer_elements)
+        self._lane_glide(holder, holder_frequency, half, shift_segments)   # step aside
+        align(*all_tweezer_elements)
+        for k, element in enumerate(movers):
+            with if_(count > k):
+                self._lane_glide(element, source(k), destination(k) - source(k))
+        align(*all_tweezer_elements)
+        self._lane_glide(holder, holder_frequency + half, -half, shift_segments)   # step back
+        align(*all_tweezer_elements)
+        play("rampdown" + ramp, holder)
+        ramp_to_zero(holder)
+        for k, element in enumerate(movers):
+            with if_(count > k):
+                play("rampdown" + ramp, element)
+                ramp_to_zero(element)
+        align(*all_tweezer_elements, "detector")
+
+    def _lane_plan(self, is_target, occupied, cap, src, dst):
+        """One line (index lane_i = 0..n-1 along it): spares (atom, not target) -> holes (target, empty).
+
+        Sets rp_k = min(spares, holes, cap) pairs: rp_k consecutive spares onto rp_k consecutive holes, in
+        order (tones never cross), the closest such runs. Python mirror: sort_loss_analysis.lane_pairs.
+        """
+        n, i = self.plan.nb_of_cols, self.lane_i
+        assign(self.rp_m, 0)
+        assign(self.lane_nh, 0)
+        with for_(i, 0, i < n, i + 1):
+            with if_(is_target(i)):
+                with if_(occupied(i) == 0):
+                    assign(self.lane_holes[self.lane_nh], i)
+                    assign(self.lane_nh, self.lane_nh + 1)
+            with else_():
+                with if_(occupied(i) == 1):
+                    assign(self.rp_cols[self.rp_m], i)
+                    assign(self.rp_m, self.rp_m + 1)
+        assign(self.rp_k, self.rp_m)
+        with if_(self.lane_nh < self.rp_k):
+            assign(self.rp_k, self.lane_nh)
+        with if_(cap < self.rp_k):
+            assign(self.rp_k, cap)
+        with if_(self.rp_k > 0):
+            self._lane_best_start(self.rp_cols, self.rp_m, self.lane_holes, 0, self.rp_base)
+            self._lane_best_start(self.lane_holes, self.lane_nh, self.rp_cols, self.rp_base, self.rp_off)
+            for k in range(cap):
+                with if_(self.rp_k > k):
+                    assign(src[k], self.rp_cols[self.rp_base + k])
+                    assign(dst[k], self.lane_holes[self.rp_off + k])
+
+    def sort_rows_lane(self):
+        """Row pass that leaves every atom on a target where it is.
+
+        Per AOD line: spares (atoms off target) go to holes (empty targets) with X tones, while the Y tone
+        holding the line steps half a row aside, so they pass between the rows, not over parked atoms.
+        """
+        n, nx = self.plan.nb_of_cols, len(x_tweezer_elements)
+        occ, rows, cols = self.atom_location_full_qua, self.row_frequencies_qua, self.column_frequencies_qua
+        with for_(self.rp_r, 0, self.rp_r < n, self.rp_r + 1):
+            self._lane_plan(lambda c: self.atom_target_full_qua[self.rp_r * n + c] == 1,
+                            lambda c: occ[c * n + (n - 1) - self.rp_r], nx, self.rp_src, self.rp_dst)
+            with if_(self.rp_k > 0):
+                self._lane_move(y_tweezer_elements[0], rows[self.rp_r], self._half_spacing(self.plan.row_IFs),
+                                x_tweezer_elements, lambda k: cols[self.rp_src[k]], lambda k: cols[self.rp_dst[k]],
+                                self.rp_k)
+                # occupancy after the move, so a rebalance after this pass sees the freed sites
+                with for_(self.rb_j, 0, self.rb_j < self.rp_k, self.rb_j + 1):
+                    assign(occ[self.rp_src[self.rb_j] * n + (n - 1) - self.rp_r], 0)
+                with for_(self.rb_j, 0, self.rb_j < self.rp_k, self.rb_j + 1):
+                    assign(occ[self.rp_dst[self.rb_j] * n + (n - 1) - self.rp_r], 1)
+
+    def sort_columns_y_lane(self):
+        """Y pass that leaves every atom on a target line where it is (LANE_SORT; else sort_columns_y).
+
+        Per AOD column: atoms on non-target lines go to empty sites of the target lines with Y tones, while
+        the X tone holding the column steps half a column aside. Updates the occupancy for the row pass.
+        """
+        n, ny = self.plan.nb_of_cols, len(y_tweezer_elements)
+        occ, rows, cols = self.atom_location_full_qua, self.row_frequencies_qua, self.column_frequencies_qua
+        site = lambda col, line: col * n + (n - 1) - line
+        with for_(self.yp_c, 0, self.yp_c < n, self.yp_c + 1):
+            self._lane_plan(lambda r: self.lane_line[r] == 1, lambda r: occ[site(self.yp_c, r)], ny,
+                            self.yp_src, self.yp_dst)
+            with if_(self.rp_k > 0):
+                self._lane_move(x_tweezer_elements[0], cols[self.yp_c], self._half_spacing(self.plan.column_IFs),
+                                y_tweezer_elements, lambda k: rows[self.yp_src[k]], lambda k: rows[self.yp_dst[k]],
+                                self.rp_k, "_ypass")
+                with for_(self.rb_j, 0, self.rb_j < self.rp_k, self.rb_j + 1):
+                    assign(occ[site(self.yp_c, self.yp_src[self.rb_j])], 0)
+                with for_(self.rb_j, 0, self.rb_j < self.rp_k, self.rb_j + 1):
+                    assign(occ[site(self.yp_c, self.yp_dst[self.rb_j])], 1)
+
     def sort_rows(self):
         plan = self.plan
         assert plan.nb_of_rows == plan.nb_of_cols, "get_current_row_aod's camera->AOD index needs a square grid"
@@ -903,11 +1275,22 @@ class TofExperiment(TofExperimentBase):
                 plan.nb_of_cols,
             )
 
+            # An atom already on its target gets no tone: zero-distance moves lost ~43% of atoms, and
+            # success falls with the number of tones playing. No path crosses a skipped atom (order kept).
+            assign(self.any_move, False)
+            for index in range(len(x_tweezer_elements)):
+                with if_(number_of_tweezers > index):
+                    # assign(self.any_move, self.any_move | ~(detunings_qua[index] == 0))   # QUA has no !=
+                    # "detuning != 0" without ~: with ~ no tone played in run 160140 (no atom moved)
+                    assign(self.any_move, self.any_move | (detunings_qua[index] > 0) | (detunings_qua[index] < 0))
+
             # force to wait until the calculation is completed
             align()
 
             for index, element in enumerate(x_tweezer_elements):
-                with if_(number_of_tweezers > index):
+                # with if_(number_of_tweezers > index):
+                # with if_((number_of_tweezers > index) & ~(detunings_qua[index] == 0)):
+                with if_((number_of_tweezers > index) & ((detunings_qua[index] > 0) | (detunings_qua[index] < 0))):
                     play_minimal_jerk_chirp(
                         element,
                         frequencies_qua[index],
@@ -918,13 +1301,23 @@ class TofExperiment(TofExperimentBase):
                     )
 
                     # play the y-tweezer along if there is any x-tweezer assigned
-                    if index == 0:
-                        play_minimal_jerk_chirp(
-                            y_tweezer_elements[0],
-                            self.row_frequencies_qua[self.current_row],
-                            0,
-                            segment_length,
-                            number_of_segments,
-                            amp_calibration=self.y_amp_calibration,
-                        )
+                    # if index == 0:
+                    #     play_minimal_jerk_chirp(
+                    #         y_tweezer_elements[0],
+                    #         self.row_frequencies_qua[self.current_row],
+                    #         0,
+                    #         segment_length,
+                    #         number_of_segments,
+                    #         amp_calibration=self.y_amp_calibration,
+                    #     )
+            # play the y-tweezer along if any x-tweezer moves (tone 1 may now be skipped)
+            with if_(self.any_move):
+                play_minimal_jerk_chirp(
+                    y_tweezer_elements[0],
+                    self.row_frequencies_qua[self.current_row],
+                    0,
+                    segment_length,
+                    number_of_segments,
+                    amp_calibration=self.y_amp_calibration,
+                )
             align(*all_tweezer_elements, "detector")

@@ -16,7 +16,7 @@ PARAMS_YAML_PATH = Path("experiments/tof_tweezer/tof_tweezer_sequence.yaml")
 
 # Calibration run: slow shots so every frame's pixels get pulled, skip the sort,
 # then build a new classifier bundle from this run's own frames.
-CALIBRATE = True
+CALIBRATE = False #True = build a new calibration bundle from this run's frames, then exit
 CALIBRATION_GAP_S = 0.2                     # > pixel-pull time (10-30 s measured in this repo)
 # CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof"
 # 21x21 SLM array: own folder, so the 11x11 bundle (calibration_bundle_tof) is not overwritten.
@@ -26,7 +26,9 @@ CALIBRATION_GAP_S = 0.2                     # > pixel-pull time (10-30 s measure
 # CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof_15x15"
 # CALIBRATION_GRID = None   # None = DATA_CONFIG grid (15x15)
 # 21x21 AOD grid (DATA_CONFIG grid_rows/cols = 21): new folder, _21x21 and _21x21_fixed stay untouched.
-CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof_21x21_aod"
+# CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof_21x21_aod"
+# Every calibration gets its own folder: the bundle in use is never overwritten (only "y" switches DATA_CONFIG to it).
+CALIBRATION_BUNDLE_DIR = CURRENT_DIR / f"classical/data/calibration_bundle_tof_21x21_aod_{time.strftime('%Y%m%d_%H%M%S')}"
 CALIBRATION_GRID = None   # None = DATA_CONFIG grid (21x21)
 # Pull every camera frame to the PC and save it (always needed for calibration).
 SAVE_FRAMES = True
@@ -89,6 +91,10 @@ if not _t[_lines[0]:_lines[-1] + 1, _cols[0]:_cols[-1] + 1].all():
     TofExperiment.DO_Y_PASS = False
     TofExperiment.DO_REBALANCE = False
     print("Target is not a rectangle: row-pass only (Y-pass and rebalance off)")
+# Y-pass off: with a 15x15 target it needs 16 chirp copies and the OPX compile timed out. True = back on.
+TofExperiment.DO_Y_PASS = False   # comment out to turn the Y-pass back on (class default)
+# TofExperiment.DO_REBALANCE = False   # comment out to turn rebalance back on (class default; needs SORT_ROUNDS > 1)
+# Rebalance on: spare-column atoms move up/down (RB_Y_TONES Y tones) into short lines before every row pass.
 TofExperiment.SHOT_GAP_CYCLES = int(10e-3 * 1e9 / 4)   # 10 ms between shots (was 200 ms)
 
 if CALIBRATE:
@@ -99,6 +105,11 @@ plan = TofExperiment.build_sort_plan()  # after the targets above: it reads them
 x_amp_calibration, y_amp_calibration = TofExperiment.load_amp_calibration()
 experiment = quarc.module(TofExperiment, observe=observe, target="opx")
 
+# The 15+15 tweezer / 21x21 program takes > 120 s to compile on the OPX (qm's default call timeout,
+# which quarc.timeouts does not cover). Give every QuantumMachinesManager quarc opens 10 min instead.
+import qm
+_qmm_init = qm.QuantumMachinesManager.__init__
+qm.QuantumMachinesManager.__init__ = lambda self, *a, timeout=None, **k: _qmm_init(self, *a, timeout=max(timeout or 0, 600), **k)
 
 # The whole run() is one unary call: no ceiling for slow calibration runs.
 # Per-shot margin raised 4 -> 40s: sort_columns_rebalance + the post-rebalance re-sort run a second
@@ -227,6 +238,21 @@ if per_shot > 1:
     print("Saved", out_dir / "loading_before_after.png")
     plt.close(fig)   # no plt.show(): it would block the latency check below until the window is closed
 
+    # Where the atoms are lost, round by round. The replay only knows the rebalance + single row pass.
+    if TofExperiment.DO_SORT and (TofExperiment.DO_Y_PASS or TofExperiment.DO_EJECT or TofExperiment.ROW_PASSES > 1):
+        print("Sort loss analysis skipped: it only replays the rebalance + a single row pass")
+    elif TofExperiment.DO_SORT:
+        from configuration import y_tweezer_elements
+        from sort_loss_analysis import analyse_sort_loss
+        try:
+            # analyse_sort_loss(occ_all, TofExperiment.ATOM_TARGET_LOCATION, out_dir, plan.total_number_of_tweezers,
+            #                   min(len(y_tweezer_elements), TofExperiment.RB_Y_TONES), TofExperiment.DO_REBALANCE)
+            analyse_sort_loss(occ_all, TofExperiment.ATOM_TARGET_LOCATION, out_dir, plan.total_number_of_tweezers,
+                              min(len(y_tweezer_elements), TofExperiment.RB_Y_TONES), TofExperiment.DO_REBALANCE,
+                              TofExperiment.LANE_SORT, TofExperiment.ROW_PASS_BEFORE_REBALANCE)
+        except Exception as e:   # the run's data is already saved; a failed analysis must not hide that
+            print(f"WARNING: sort loss analysis failed ({type(e).__name__}: {e})")
+
 # PNGs of the first PNG_SHOTS shots: camera frame + which sites the classifier called occupied.
 # Frames come in the same order as the occupancy maps: shot 0 frame 1, shot 0 frame 2, shot 1 ...
 if SAVE_FRAMES and frames is not None and PNG_SHOTS:
@@ -279,13 +305,24 @@ if SAVE_FRAMES and frames is not None and per_shot > 1:
 
 # Chirp overshoot fix: measure the real per-segment gap from the chirp timestamps and write the
 # corrected computation_latency_cc_TofExperiment (used by the next run), like 03a_end_to_end_sorting.
-if TofExperiment.DO_SORT:
+# if TofExperiment.DO_SORT:
+# The lane row pass steps its frequency and records no chirp timestamps, so there is nothing to check.
+if TofExperiment.DO_SORT and (TofExperiment.DO_EJECT or not TofExperiment.LANE_SORT):
     from amplitude_calibration import check_tweezer_computation_latency
     from configuration import segment_length, x_tweezer_elements, y_tweezer_elements
     # Only tones that appear in the program have a t_<element> stream: without the Y-pass, the row
     # rebalance uses up to REBALANCE_MAX_MOVES Y tones and the row-pass just y_tweezer_1.
-    n_y = len(y_tweezer_elements) if TofExperiment.DO_Y_PASS else (
-        max(1, TofExperiment.REBALANCE_MAX_MOVES) if TofExperiment.DO_REBALANCE else 1)
+    # n_y = len(y_tweezer_elements) if TofExperiment.DO_Y_PASS else (
+    #     max(1, TofExperiment.REBALANCE_MAX_MOVES) if TofExperiment.DO_REBALANCE else 1)
+    # Rebalance is only in the program with SORT_ROUNDS > 1 (sort_rounds); one round = row-pass only.
+    # rebalance_on = TofExperiment.DO_REBALANCE and TofExperiment.SORT_ROUNDS > 1
+    # n_y = len(y_tweezer_elements) if TofExperiment.DO_Y_PASS else (
+    #     max(1, TofExperiment.REBALANCE_MAX_MOVES) if rebalance_on else 1)
+    # Row rebalance now runs every round (also SORT_ROUNDS == 1), with up to RB_Y_TONES Y tones.
+    # n_y = len(y_tweezer_elements) if TofExperiment.DO_Y_PASS else (
+    #     min(len(y_tweezer_elements), TofExperiment.RB_Y_TONES) if TofExperiment.DO_REBALANCE else 1)
+    # Rebalance chirps record no timestamps (timestamps=False), so only the row pass's y_tweezer_1 has a stream.
+    n_y = len(y_tweezer_elements) if TofExperiment.DO_Y_PASS else 1
     played_elements = x_tweezer_elements + y_tweezer_elements[:n_y]
     try:
         timestamps = fetch_job_result(job, TofExperiment.__name__, quarc.target("opx"),

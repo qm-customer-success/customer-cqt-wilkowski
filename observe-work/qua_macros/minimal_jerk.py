@@ -15,8 +15,12 @@ def play_minimal_jerk_chirp(
     amp_calibration=None,
     ramp_suffix="",
     tone_amplitude=None,
+    timestamps=True,
 ):
     """Play a minimal-jerk chirp on a single element.
+
+    ``timestamps=False`` drops the per-segment timestamp stream (only the latency check reads it);
+    it makes the program smaller to compile.
 
     ``ramp_suffix`` picks other ramp operations (``"_ypass"`` -> "rampup_ypass"/"rampdown_ypass") and
     ``tone_amplitude`` (V) must then match their peak; both default to the axis' normal ramps/amplitude.
@@ -37,6 +41,7 @@ def play_minimal_jerk_chirp(
             amp_calibration,
             ramp_suffix,
             tone_amplitude,
+            timestamps,
         )
     else:
         _play_constant(
@@ -47,6 +52,7 @@ def play_minimal_jerk_chirp(
             number_of_segments,
             amp_calibration.computation_latency_cc,
             ramp_suffix,
+            timestamps,
         )
 
 
@@ -63,6 +69,7 @@ def _play_constant(
     number_of_segments,
     computation_latency_cc,
     ramp_suffix="",
+    timestamps=True,
 ):
     number_of_steps = number_of_segments + 1
     inv_number_of_steps = 1 / number_of_steps
@@ -95,7 +102,7 @@ def _play_constant(
             duration=segment_length // 4 - computation_latency_cc,
             chirp=(chirp_rate, "mHz/nsec"),
             continue_chirp=True,
-            timestamp_stream=f"t_{element}",
+            timestamp_stream=f"t_{element}" if timestamps else None,
         )
 
     play("rampdown" + ramp_suffix, element)
@@ -116,6 +123,7 @@ def _play_compensated(
     amp_calibration,
     ramp_suffix="",
     tone_amplitude=None,
+    timestamps=True,
 ):
     from amplitude_calibration import amp_at_frequency_qua, fixed_times
     from configuration import X_TONE_AMPLITUDE, Y_TONE_AMPLITUDE, y_tweezer_elements
@@ -193,7 +201,7 @@ def _play_compensated(
             duration=play_ns // 4,
             chirp=(chirp_rate, "mHz/nsec"),
             continue_chirp=True,
-            timestamp_stream=f"t_{element}",
+            timestamp_stream=f"t_{element}" if timestamps else None,
         )
 
     play(("rampdown" + ramp_suffix) * amp(fixed_times(cumsum_v, inv_amp)), element, continue_chirp=False)
