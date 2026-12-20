@@ -100,44 +100,62 @@ def _start_artiq_sequence(runner_path) -> None:
 # # Previous edge-chirp program, kept for reference:
 
 #for square frequency to point mapping
-with program() as PROG:
-    with infinite_loop_():
-    #     Top edge: row fixed at row_IFs[0], col chirps left -> right.
-        align(row_element, col_element)
-        play("const", row_element, duration=edge_cycles)
-        play("const", col_element, duration=edge_cycles, chirp=(col_chirp_rate, "Hz/nsec"))
+# with program() as PROG:
+#     with infinite_loop_():
+#         #Top edge: row fixed at row_IFs[0], col chirps left -> right.
+#         align(row_element, col_element)
+#         play("const", row_element, duration=edge_cycles)
+#         play("const", col_element, duration=edge_cycles, chirp=(col_chirp_rate, "Hz/nsec"))
 
-#         # Right edge: col fixed at column_IFs[-1], row chirps top -> bottom.
-        align(row_element, col_element)
-        play("const", col_element, duration=edge_cycles)
-        play("const", row_element, duration=edge_cycles, chirp=(row_chirp_rate, "Hz/nsec"))
-# #
-#         Bottom edge: row fixed at row_IFs[-1], col chirps right -> left.
-        align(row_element, col_element)
-        play("const", row_element, duration=edge_cycles)
-        play("const", col_element, duration=edge_cycles, chirp=(-col_chirp_rate, "Hz/nsec"))
-# # #
+# # #         # Right edge: col fixed at column_IFs[-1], row chirps top -> bottom.
+#         # align(row_element, col_element)
+#         # play("const", col_element, duration=edge_cycles)
+#         # play("const", row_element, duration=edge_cycles, chirp=(row_chirp_rate, "Hz/nsec"))
+# # # #
+# #         #Bottom edge: row fixed at row_IFs[-1], col chirps right -> left.
+#         align(row_element, col_element)
+#         play("const", row_element, duration=edge_cycles)
+#         play("const", col_element, duration=edge_cycles)
+# # # #
 #         # Left edge: col fixed at column_IFs[0], row chirps bottom -> top.
-        align(row_element, col_element)
-        play("const", col_element, duration=edge_cycles)
-        play("const", row_element, duration=edge_cycles, chirp=(-row_chirp_rate, "Hz/nsec"))
-        play("const", row_element, duration=edge_cycles)
-print(row_IFs)
+        # align(row_element, col_element)
+        # play("const", col_element, duration=edge_cycles)
+        # play("const", row_element, duration=edge_cycles, chirp=(-row_chirp_rate, "Hz/nsec"))
+        # play("const", row_element, duration=edge_cycles)
+# print(row_IFs)
+
+# --- Line of 15 tones: every col_AOD tone (15, set by column_IFs in configuration.py) held on at
+# once, crossed with one row tone (centre row) -> a line of 15 spots. No chirp.
+# The col tones share one port and add up: each is scaled to col_pulse_amplitude / 15 (0.4 V total).
+# To use it: comment out the square-mapping `with program() as PROG:` block above, uncomment this one.
+#line_row_element = f"row_AOD_{no_of_tones_row // 2 + 1}"   # centre row of row_IFs
+# with program() as PROG:
+#     for i in range(no_of_tones_col):
+#         frame_rotation_2pi(phases_list_1[i], f"col_AOD_{i + 1}")   # random phases: lower peak of the summed tones
+#     with infinite_loop_():
+#         for i in range(no_of_tones_col):
+#             play("const" * amp(1 / no_of_tones_col), f"col_AOD_{i + 1}")
+#         play("const", line_row_element)
 
 # --- 5x5 static-grid alternative (added for the "5x5 AOD array" request) ---
 # Every row_AOD_i / col_AOD_j tone held on at once, no chirp -- the crossing of
 # N row tones x M col tones is the grid, size set by configuration.py's
 # column_IFs/row_IFs slices (currently [0:5]). Left commented so the edge-chirp
 # PROG above stays the active one; to use this instead, comment out the
-# `with program() as PROG:` block above and uncomment this one.
-# with program() as PROG:
-#     for i in range(1, no_of_tones_col + 1):
-#         frame_rotation_2pi(phases_list_1[i - 1], f"col_AOD_{i}")
-#     with infinite_loop_():
-#         for i in range(1, no_of_tones_col + 1):
-#             play("const", f"col_AOD_{i}")
-#         for i in range(1, no_of_tones_row + 1):
-#             play("const", f"row_AOD_{i}")
+# `with program() s PROG:` block above and uncomment this one.
+no_of_tones_row = 1
+no_of_tones_col = 3
+row_phases = phases_list(no_of_tones_row)
+col_phases = phases_list(no_of_tones_col)
+with program() as PROG:
+    for i in range(1, no_of_tones_col + 1):
+        frame_rotation_2pi(col_phases[i - 1], f"col_AOD_{i}")
+        # frame_rotation_2pi(row_phases[i - 1], f"row_AOD_{i}")
+    with infinite_loop_():
+        for i in range(1, no_of_tones_col + 1):
+            play("const"* amp(1 / no_of_tones_col), f"col_AOD_{i}")
+        for i in range(1, no_of_tones_row + 1):
+            play("const"* amp(1 / no_of_tones_row), f"row_AOD_{i}")
 
 #  Open Communication with the QOP  #
 #####################################

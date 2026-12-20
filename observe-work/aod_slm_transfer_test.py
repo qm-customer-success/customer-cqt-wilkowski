@@ -40,8 +40,12 @@ _EXPERIMENT_FILE = Path(__file__).resolve().parent / "app" / "impl" / "aod_slm_t
 _settings = {node.targets[0].id: ast.literal_eval(node.value)
              for node in ast.parse(_EXPERIMENT_FILE.read_text()).body
              if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
-             and node.targets[0].id in ("X_AMP", "Y_AMP", "ROW", "COLS", "ROUND_TRIP")}
+             and node.targets[0].id in ("X_AMP", "Y_AMP", "ROW", "COLS", "ROUND_TRIP", "ROW_LINE",
+                                        "COL_LINE_COLS", "COL_LINE_X_AMP", "COL_LINE_Y_AMP")}
 X_AMP, Y_AMP, ROW, COLS = _settings["X_AMP"], _settings["Y_AMP"], _settings["ROW"], _settings["COLS"]
+if not _settings["ROW_LINE"]:   # several X tones at once: their own columns and amplitudes
+    COLS, X_AMP, Y_AMP = _settings["COL_LINE_COLS"], _settings["COL_LINE_X_AMP"], _settings["COL_LINE_Y_AMP"]
+    assert len(COLS) * X_AMP <= 0.49, f"{len(COLS)} X tones x {X_AMP} V exceeds 0.49 V on the shared X port"
 os.environ["AOD_X_TONE_AMPLITUDE"] = str(X_AMP)
 os.environ["AOD_Y_TONE_AMPLITUDE"] = str(Y_AMP)
 # Enough X tone channels on the OPX for COLS (configuration/OPX_CQT.py defaults to 7; only this run gets more).
@@ -174,6 +178,18 @@ def analyse_pickup(frames, scan, out_dir) -> None:
     px_per_hz_row = -np.diff(grid, axis=1).mean((0, 1)) / np.diff(row_hz).mean()   # (y, x) px per Hz of Y tone
     shift = scan.get("shift_rows", 1)   # -1 on the last row: parks towards the row above
     half_row = int((row_hz[row + shift] - row_hz[row]) / 2)   # same parking spot as the experiment
+    row_line = scan.get("row_line", False)   # row line: the X tone parks half a column away, the Y tones stay
+    c0 = cols[0]
+    half_col = int((col_hz[c0 + 1 if c0 + 1 < len(col_hz) else c0 - 1] - col_hz[c0]) / 2)
+    if scan.get("park_khz") is not None:   # the experiment parked a fixed distance instead of half a site
+        half_row = half_col = int(scan["park_khz"] * 1e3)
+    park_px = float(np.linalg.norm(half_col * px_per_hz_col if row_line else half_row * px_per_hz_row))
+    # Parked within a spot radius or so of the site: image 2 cannot show the move, so it can't tell picked from not.
+    park_unseen = park_px < 2 * SPOT_RADIUS_PX
+    if park_unseen:
+        print(f"Park move {park_px:.1f} px (< {2 * SPOT_RADIUS_PX} px): image 2 can't show it. "
+              + ("Scoring round-trip survival (loaded -> back on its site in image 3)." if scan.get("frames_per_shot", 2) == 3
+                 else "WARNING: pickup-only run, so 'picked up' is meaningless here; use ROUND_TRIP = True."))
 
     frames_per_shot = scan.get("frames_per_shot", 2)   # 3 = round trip: image 3 shows if the atom is back in the SLM
     loaded = np.zeros((len(offsets), len(cols)), int)
@@ -189,9 +205,12 @@ def analyse_pickup(frames, scan, out_dir) -> None:
             site = grid[c, n - 1 - row]
             if atom_at(spots1, site):
                 loaded[k, j] += 1
-                park = site + dx * px_per_hz_col + half_row * px_per_hz_row   # the Y tone always parks at half a row
+                park = (site + half_col * px_per_hz_col + dy * px_per_hz_row if row_line   # X parks at half a column
+                        else site + dx * px_per_hz_col + half_row * px_per_hz_row)   # the Y tone parks at half a row
                 # got = atom_at(spots2, park)
-                if spots3 is not None:   # round trip: taken = the atom has left its SLM site in image 2
+                if spots3 is not None and park_unseen:   # tiny move: count every loaded atom, survival = image 3
+                    got = True
+                elif spots3 is not None:   # round trip: taken = the atom has left its SLM site in image 2
                     got = not atom_at(spots2, site)
                 else:                    # pickup only: the atom must be seen in the parked AOD tweezer
                     got = atom_at(spots2, park)
@@ -286,7 +305,8 @@ def analyse_all_rows(frames, scan, out_dir) -> None:
     n_rows_grid = len(DataConfig["tweezer_row_location"])
     summary = []
     for i, r in enumerate(rows):
-        shots = range(i, len(frames) // fps, len(rows))
+        # Row line (one Y tone per row, all at once): every shot holds every row. Else rows are interleaved.
+        shots = range(len(frames) // fps) if scan.get("row_line") else range(i, len(frames) // fps, len(rows))
         row_frames = [frames[fps * s + f] for s in shots for f in range(fps)]
         row_dir = out_dir / f"row_{r}"
         row_dir.mkdir(parents=True, exist_ok=True)
@@ -315,7 +335,8 @@ def analyse_all_rows(frames, scan, out_dir) -> None:
 
 
 def plot_summary(row_dirs, scan, path) -> None:
-    """One figure per run: success per site (row x column), success vs dy per row, best dy per row + line fit.
+    """One figure per run: success per site (row x column); success vs dy per row and best dy per row + line fit;
+    success vs dx per column and best dx per column + line fit.
 
     Success = back in the SLM / loaded (round trip) or picked up / loaded (pickup only), all offsets pooled in
     the site map. Reads the pickup.npz / correction.json that analyse_pickup() wrote in each row_dir.
@@ -327,12 +348,18 @@ def plot_summary(row_dirs, scan, path) -> None:
     cols = scan["cols"]
     offsets = np.array(scan["offsets_hz"], float) / 1e3   # (dx, dy) kHz per scan point
     dys = np.unique(offsets[:, 1])
+    dxs = np.unique(offsets[:, 0])
     n_grid = len(DataConfig["tweezer_row_location"])
     site_p = np.full((n_grid, len(cols)), np.nan)
     site_n = np.zeros((n_grid, len(cols)), int)
     tot_ok, tot_loaded = 0, 0
+    ok_dx = np.zeros((len(cols), len(dxs)))   # [column, dx], all rows and dy pooled
+    n_dx = np.zeros((len(cols), len(dxs)))
+    fit_dx = [[] for _ in cols]               # pickup only: fitted dx of each column, one per row
 
-    fig, (ax_map, ax_dy, ax_fit) = plt.subplots(1, 3, figsize=(16, 5), layout="constrained")
+    fig, axd = plt.subplot_mosaic([["map", "dy", "fit"], ["map", "dx", "fit_dx"]], figsize=(16, 9),
+                                  layout="constrained")
+    ax_map, ax_dy, ax_fit, ax_dx, ax_fit_dx = axd["map"], axd["dy"], axd["fit"], axd["dx"], axd["fit_dx"]
     best = []   # (row, best dy kHz)
     shades = plt.cm.viridis(np.linspace(0, 0.9, len(row_dirs)))   # ordered rows: one ordered colour scale
     for (r, d), shade in zip(row_dirs, shades):
@@ -345,7 +372,13 @@ def plot_summary(row_dirs, scan, path) -> None:
         site_n[r] = loaded.sum(0)
         tot_ok, tot_loaded = tot_ok + ok.sum(), tot_loaded + loaded.sum()
         ax_dy.plot(dys, per_dy, "o-", color=shade, lw=2, ms=6, label=f"row {r}")
+        for i, x in enumerate(dxs):
+            ok_dx[:, i] += ok[offsets[:, 0] == x].sum(0)
+            n_dx[:, i] += loaded[offsets[:, 0] == x].sum(0)
         c = json.loads((d / "correction.json").read_text())
+        if np.isfinite(c["col_offset_khz"]):
+            for j, col in enumerate(cols):
+                fit_dx[j].append(c["col_offset_khz"] + c["col_slope_khz_per_col"] * col)
         if round_trip:   # round trip: the drop-off (return map) is where alignment shows, as in analyse_pickup
             per_dy_arr = np.array(per_dy, float)
             # flat curve (e.g. 0 % everywhere): no best dy, as fit_peak's flat check
@@ -392,6 +425,43 @@ def plot_summary(row_dirs, scan, path) -> None:
                     transform=ax_fit.transAxes, color="gray")
     ax_fit.set_title("Row alignment: best dy per row", fontsize=10)
 
+    with np.errstate(invalid="ignore", divide="ignore"):
+        per_dx = ok_dx / n_dx   # [column, dx]
+    best_dx = []   # (column, best dx kHz)
+    for j, (col, shade) in enumerate(zip(cols, plt.cm.viridis(np.linspace(0, 0.9, len(cols))))):
+        ax_dx.plot(dxs, per_dx[j], "o-", color=shade, lw=2, ms=6, label=f"col {col}")
+        if round_trip:   # same rule as best dy: the scan point with the most returns, if the curve isn't flat
+            curve = per_dx[j]
+            if len(dxs) > 1 and np.isfinite(curve).any() and np.nanmax(curve) - np.nanmin(curve) >= 0.15:
+                best_dx.append((col, float(dxs[np.nanargmax(curve)])))
+        elif fit_dx[j]:
+            best_dx.append((col, float(np.mean(fit_dx[j]))))
+    ax_dx.set_ylim(0, 1.05)
+    ax_dx.set_xlabel("dx offset (kHz)")
+    ax_dx.set_ylabel(what)
+    ax_dx.set_title(f"{what} vs dx, per column" + ("" if len(dxs) > 1 else " (one dx only: scan dx for a curve)"),
+                    fontsize=10)
+    ax_dx.grid(alpha=0.3)
+    ax_dx.legend(fontsize=7, ncol=2)
+
+    ax_fit_dx.set_xlabel("column")
+    ax_fit_dx.set_ylabel("best dx (kHz)")
+    ax_fit_dx.grid(alpha=0.3)
+    if best_dx:
+        bc, bx = np.array(best_dx).T
+        ax_fit_dx.plot(bc, bx, "o", color="#1f77b4", ms=8,
+                       label="best dx (scan point)" if round_trip else "fitted dx")
+        if len(best_dx) >= 2:
+            slope, offset = np.polyfit(bc, bx, 1)
+            xx = np.array([min(cols), max(cols)])
+            ax_fit_dx.plot(xx, offset + slope * xx, "-", color="#d62728", lw=2,
+                           label=f"{offset:+.0f} kHz {slope:+.1f} kHz/col")
+        ax_fit_dx.legend(fontsize=8)
+    else:
+        ax_fit_dx.text(0.5, 0.5, "no column with a dx peak\n(scan OFFSETS_X_KHZ)", ha="center", va="center",
+                       transform=ax_fit_dx.transAxes, color="gray")
+    ax_fit_dx.set_title("Column alignment: best dx per column", fontsize=10)
+
     frac = tot_ok / tot_loaded if tot_loaded else float("nan")
     err = np.sqrt(frac * (1 - frac) / tot_loaded) if tot_loaded else float("nan")
     fig.suptitle(f"{path.parent.name}: rows {[r for r, _ in row_dirs]}, {len(cols)} columns, "
@@ -401,6 +471,207 @@ def plot_summary(row_dirs, scan, path) -> None:
     fig.savefig(path, dpi=120)
     plt.close(fig)
     print(f"Summary plot -> {path}")
+
+
+def analyse_run(frames, scan, out_dir) -> None:
+    """analyse_all_rows, once per spacing when the run scanned SPACINGS_KHZ (into out_dir/spacing_<ds>kHz/),
+    then spacing.png: success vs spacing, pooled and per tone, and the best spacing.
+
+    Shots cycle the (row, offset) points first and the spacing last, so spacing j owns every shot s with
+    (s % (block x n_spacings)) // block == j; within those, the (row, offset) order is that of a normal run.
+    """
+    spacings = scan.get("spacings_khz", [0])
+    if len(spacings) <= 1:
+        # return analyse_all_rows(frames, scan, out_dir)
+        analyse_all_rows(frames, scan, out_dir)
+        return analyse_loss(frames, scan, out_dir)
+    fps = scan.get("frames_per_shot", 2)
+    rows = scan.get("rows", [scan["row"]])
+    block = len(scan["offsets_hz"]) * (1 if scan.get("row_line") else len(rows))
+    n_shots = len(frames) // fps
+    results = []
+    for j, ds in enumerate(spacings):
+        shots = [s for s in range(n_shots) if (s % (block * len(spacings))) // block == j]
+        d = out_dir / f"spacing_{ds:+g}kHz"
+        d.mkdir(parents=True, exist_ok=True)
+        print(f"\n######## spacing {ds:+g} kHz per tone step ({len(shots)} shots) ########")
+        analyse_all_rows([frames[fps * s + f] for s in shots for f in range(fps)], {**scan, "spacings_khz": [ds]}, d)
+        results.append((ds, d))
+    plot_spacing_summary(results, scan, out_dir / "spacing.png")
+    analyse_loss(frames, scan, out_dir)
+
+
+def analyse_loss(frames, scan, out_dir) -> None:
+    """Where the atoms at the AOD sites go, from images 1-3 of a round trip. Prints a table, writes loss.json.
+
+    Image 2 says whether the atom is at the AOD parking spot, still on its SLM site, or gone; image 3 says
+    whether it is back on its SLM site. Sites the AOD did not touch in that shot are the imaging-loss baseline.
+    """
+    from quarc_observe.calibration import CalibrationBundle
+
+    if scan.get("frames_per_shot", 2) != 3:
+        print("Loss analysis needs a round trip (3 images): skipped")
+        return
+    col_hz = np.array(scan.get("tweezer_column_location", DataConfig["tweezer_column_location"]), float)
+    row_hz = np.array(scan.get("tweezer_row_location", DataConfig["tweezer_row_location"]), float)
+    n = len(row_hz)
+    sites = np.asarray(CalibrationBundle.load(CURRENT_DIR / DataConfig["calibration_bundle_dir"]).atom_positions,
+                       float)
+    grid = sites.reshape(n, n, 2)   # grid[c, n-1-r] = camera (y, x) of site (row r, col c)
+    px_per_hz_col = np.diff(grid, axis=0).mean((0, 1)) / np.diff(col_hz).mean()
+    px_per_hz_row = -np.diff(grid, axis=1).mean((0, 1)) / np.diff(row_hz).mean()
+    rows, cols, row_line = scan.get("rows", [scan["row"]]), scan["cols"], scan.get("row_line", False)
+    park_hz = None if scan.get("park_khz") is None else scan["park_khz"] * 1e3
+    c0 = cols[0]
+    half_col = park_hz if park_hz is not None else (col_hz[c0 + 1 if c0 + 1 < n else c0 - 1] - col_hz[c0]) / 2
+    half_row = {r: park_hz if park_hz is not None else (row_hz[r + 1 if r + 1 < n else r - 1] - row_hz[r]) / 2
+                for r in rows}
+    park_px = float(np.linalg.norm(half_col * px_per_hz_col if row_line else half_row[rows[0]] * px_per_hz_row))
+    can_tell = park_px >= 3   # a smaller park move can't separate "at the parking spot" from "on the SLM site"
+
+    # The order of the shots, as AodSlmTransferExperiment.scan_points().
+    spacings = [s * 1e3 for s in scan.get("spacings_khz", [0])]
+    offsets = scan["offsets_hz"]
+    points = ([(rows, dx, dy, ds) for ds in spacings for dx, dy in offsets] if row_line else
+              [([r], dx, dy, ds) for ds in spacings for dx, dy in offsets for r in rows])
+    outcomes = ("moved_back", "moved_lost", "stayed_back", "stayed_lost", "gone", "unseen_back")
+    total = dict.fromkeys(outcomes, 0)
+    per_row = {r: dict.fromkeys(outcomes, 0) for r in rows}
+    per_col = {c: dict.fromkeys(outcomes, 0) for c in cols}
+    base_loaded = base_img2 = base_img3 = 0
+    for s in range(len(frames) // 3):
+        shot_rows, dx, dy, ds = points[s % len(points)]
+        spots1, spots2, spots3 = (find_spots(frames[3 * s + i]) for i in range(3))
+        centres2 = np.argwhere(spots2)
+        for r in range(n):
+            for c in range(n):
+                site = grid[c, n - 1 - r]
+                if not atom_at(spots1, site):
+                    continue
+                back = atom_at(spots3, site)
+                if not (r in shot_rows and c in cols):   # the AOD did not touch this site in this shot
+                    base_loaded += 1
+                    base_img2 += atom_at(spots2, site)
+                    base_img3 += back
+                    continue
+                i_r, i_c = shot_rows.index(r), cols.index(c)
+                park = (site + half_col * px_per_hz_col + (dy + i_r * ds) * px_per_hz_row if row_line
+                        else site + (dx + i_c * ds) * px_per_hz_col + half_row[r] * px_per_hz_row)
+                d_site = np.linalg.norm(centres2 - site, axis=1).min() if len(centres2) else np.inf
+                d_park = np.linalg.norm(centres2 - park, axis=1).min() if len(centres2) else np.inf
+                if min(d_site, d_park) > SPOT_RADIUS_PX + 1:   # +1: the search window's corners
+                    outcome = "unseen_back" if back else "gone"
+                elif can_tell and d_park < d_site:
+                    outcome = "moved_back" if back else "moved_lost"
+                else:
+                    outcome = "stayed_back" if back else "stayed_lost"
+                total[outcome] += 1
+                per_row[r][outcome] += 1
+                per_col[c][outcome] += 1
+
+    loaded = sum(total.values())
+    labels = {"moved_back": "Moved by the AOD, back on its SLM site (success)",
+              "moved_lost": "Moved by the AOD, lost on the way back / at drop-off",
+              "stayed_back": "Not picked up: stayed on the SLM site, survived",
+              "stayed_lost": "Not picked up: on the SLM site in image 2, lost by image 3",
+              "gone": "Not seen in image 2, lost by image 3 (pickup, move or drop-off)",
+              "unseen_back": "Not seen in image 2, back in image 3 (likely dark in the AOD during image 2)"}
+    if not can_tell:   # the two "stayed" lines then hold every atom seen in image 2
+        labels["stayed_back"] = f"Seen in image 2, back in image 3 (park {park_px:.1f} px: can't tell if it moved)"
+        labels["stayed_lost"] = f"Seen in image 2, lost by image 3 (park {park_px:.1f} px: can't tell if it moved)"
+    print(f"\n===== Where the atoms go: {loaded} loaded at AOD sites =====")
+    for k in outcomes:
+        print(f"  {total[k]:5d}  {100 * total[k] / max(loaded, 1):5.1f} %  {labels[k]}")
+    base_lost = 1 - base_img3 / base_loaded if base_loaded else float("nan")
+    print(f"  Baseline, {base_loaded} atoms at sites the AOD did not touch: {100 * base_lost:.1f} % lost by image 3 "
+          f"(imaging / hold loss, not the AOD)")
+    if base_lost > 0.05:
+        print("  WARNING: atoms the AOD never touched are being lost too: fix imaging / hold before blaming the AOD.")
+    failures = ["moved_lost", "stayed_lost", "gone"] + (["stayed_back"] if can_tell else [])
+    worst = max(failures, key=total.get)
+    if total[worst]:
+        print(f"  Biggest problem: {labels[worst]} ({100 * total[worst] / max(loaded, 1):.1f} %)")
+    for name, table in (("row", per_row), ("col", per_col)):
+        if len(table) > 1:
+            print(f"  Per {name}:  loaded  " + ("success  not picked" if can_tell else "   back  seen img 2")
+                  + "  unseen + lost  lost on return")
+            for key, t in table.items():
+                nl = max(sum(t.values()), 1)
+                good = t["moved_back"] if can_tell else t["moved_back"] + t["stayed_back"] + t["unseen_back"]
+                print(f"    {name} {key:2d}: {sum(t.values()):6d}  {good / nl:7.2f}  "
+                      f"{(t['stayed_back'] + t['stayed_lost']) / nl:10.2f}  {t['gone'] / nl:14.2f}  "
+                      f"{t['moved_lost'] / nl:14.2f}")
+    (out_dir / "loss.json").write_text(json.dumps({
+        "loaded": loaded, "park_px": park_px, "can_tell_moved": can_tell, "total": total,
+        "per_row": {str(k): v for k, v in per_row.items()}, "per_col": {str(k): v for k, v in per_col.items()},
+        "baseline_loaded": base_loaded, "baseline_in_image2": base_img2, "baseline_in_image3": base_img3}, indent=1))
+
+
+def plot_spacing_summary(results, scan, path) -> None:
+    """Success vs spacing ds (pooled over every tone, and per tone) and the best ds from a parabola through the
+    top point and its neighbours. Tones = rows (ROW_LINE) or columns. Prints the corrected grid for the axis."""
+    import matplotlib.pyplot as plt
+
+    round_trip = scan.get("frames_per_shot", 2) == 3
+    rows = scan.get("rows", [scan["row"]])
+    row_line = scan.get("row_line", False)
+    tones = rows if row_line else scan["cols"]
+    ok = np.zeros((len(results), len(tones)))
+    loaded = np.zeros_like(ok)
+    for j, (ds, d) in enumerate(results):
+        dirs = [d] if len(rows) == 1 else [d / f"row_{r}" for r in rows]
+        for i_row, rd in enumerate(dirs):
+            z = np.load(rd / "pickup.npz")
+            good = (z["returned"] if round_trip else z["picked"]).sum(0)   # per column
+            if row_line:
+                ok[j, i_row] += good.sum()
+                loaded[j, i_row] += z["loaded"].sum()
+            else:
+                ok[j] += good
+                loaded[j] += z["loaded"].sum(0)
+    dss = np.array([ds for ds, _ in results], float)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        pooled = ok.sum(1) / loaded.sum(1)
+        per_tone = ok / loaded
+    i = int(np.nanargmax(pooled))
+    best = dss[i]
+    if 0 < i < len(dss) - 1:
+        y0, y1, y2 = pooled[i - 1], pooled[i], pooled[i + 1]
+        if y0 - 2 * y1 + y2 < 0:   # a real top: refine between the scan points
+            best = dss[i] + (dss[i + 1] - dss[i]) * (y0 - y2) / (2 * (y0 - 2 * y1 + y2))
+
+    fig, (ax_p, ax_t) = plt.subplots(1, 2, figsize=(13, 5), layout="constrained")
+    ax_p.plot(dss, pooled, "o-", color="#1f77b4", lw=2, ms=7)
+    for x, p, n in zip(dss, pooled, loaded.sum(1)):
+        ax_p.annotate(f"{int(n)}", (x, p), textcoords="offset points", xytext=(0, 7), ha="center", fontsize=7)
+    ax_p.axvline(best, color="#d62728", ls="--", label=f"best {best:+.1f} kHz per tone step")
+    ax_p.set_ylim(0, 1.05)
+    ax_p.set_xlabel("extra spacing ds (kHz per tone step)")
+    ax_p.set_ylabel("back in SLM / loaded" if round_trip else "picked up / loaded")
+    ax_p.set_title("All tones pooled (labels: atoms loaded)", fontsize=10)
+    ax_p.grid(alpha=0.3)
+    ax_p.legend(fontsize=8)
+    for k, (t, shade) in enumerate(zip(tones, plt.cm.viridis(np.linspace(0, 0.9, len(tones))))):
+        ax_t.plot(dss, per_tone[:, k], "o-", color=shade, lw=1.5, ms=4, label=f"{'row' if row_line else 'col'} {t}")
+    ax_t.set_ylim(0, 1.05)
+    ax_t.set_xlabel("extra spacing ds (kHz per tone step)")
+    ax_t.set_title(f"Per tone: tone i moves i x ds ({'row' if row_line else 'col'} {tones[0]} fixed)", fontsize=10)
+    ax_t.grid(alpha=0.3)
+    ax_t.legend(fontsize=7, ncol=2)
+    fig.suptitle(f"{path.parent.name}: spacing scan, {'rows' if row_line else 'columns'} {tones}", fontsize=10)
+    fig.savefig(path, dpi=120)
+    plt.close(fig)
+
+    # Corrected grid for this axis: the first tone keeps its frequency, every line moves (line - first) x ds.
+    key = "tweezer_row_location" if row_line else "tweezer_column_location"
+    grid = np.array(scan.get(key, DataConfig[key]), float)
+    g_mid = tones[0]   # the anchor line (name kept for the print below)
+    new = grid + (np.arange(len(grid)) - g_mid) * best * 1e3
+    print(f"\nSpacing scan -> {path}")
+    print("  pooled: " + "  ".join(f"{ds:+g}:{int(a)}/{int(b)}" for ds, a, b in zip(dss, ok.sum(1), loaded.sum(1))))
+    print(f"  best ds {best:+.1f} kHz per step: {key} step {np.diff(grid).mean() / 1e3:.1f} -> "
+          f"{np.diff(new).mean() / 1e3:.1f} kHz, start {grid[0]:.0f} -> {new[0]:.0f} Hz, "
+          f"stop {grid[-1]:.0f} -> {new[-1]:.0f} Hz (line {g_mid} kept)")
 
 
 def load_run(run_dir):
@@ -448,13 +719,17 @@ def run_on_hardware() -> None:
     experiment = quarc.module(E, observe=observe, target="opx")
     scan = {"row": E.ROW, "cols": E.START_COLS, "offsets_x_khz": E.OFFSETS_X_KHZ, "offsets_y_khz": E.OFFSETS_Y_KHZ,
             "offsets_hz": E.offsets_hz(), "move_time_us": E.MOVE_TIME_US, "shift_rows": E.SHIFT_ROWS,
-            "frames_per_shot": FRAMES_PER_SHOT, "phases": E.PHASES, "rows": E.ROWS}
+            "frames_per_shot": FRAMES_PER_SHOT, "phases": E.PHASES, "rows": E.ROWS, "row_line": E.ROW_LINE,
+            "spacings_khz": E.SPACINGS_KHZ, "park_khz": E.PARK_KHZ,
+            # The grid this run actually played: offsets are relative to it, even if DATA_CONFIG changes later.
+            "tweezer_column_location": DataConfig["tweezer_column_location"],
+            "tweezer_row_location": DataConfig["tweezer_row_location"]}
     from configuration import X_TONE_AMPLITUDE, Y_TONE_AMPLITUDE   # what the OPX will actually play
     scan["x_amp"], scan["y_amp"] = X_TONE_AMPLITUDE, Y_TONE_AMPLITUDE
     # print(f"SLM pickup scan: row {E.ROW}, columns {E.START_COLS}, {len(E.offsets_hz())} offsets, "
     #       f"{E.num_shots // len(E.offsets_hz())} shots per offset, x_amp {X_TONE_AMPLITUDE}, y_amp {Y_TONE_AMPLITUDE}")
     print(f"SLM pickup scan: rows {E.ROWS}, columns {E.START_COLS}, {len(E.offsets_hz())} offsets, "
-          f"{E.num_shots // len(E.scan_points())} shots per (row, offset), "
+          f"spacings {E.SPACINGS_KHZ} kHz, {E.num_shots // len(E.scan_points())} shots per (row, offset, spacing), "
           f"x_amp {X_TONE_AMPLITUDE}, y_amp {Y_TONE_AMPLITUDE}")
     if E.num_shots % len(E.scan_points()):
         print(f"NOTE: num_shots {E.num_shots} is not a multiple of {len(E.scan_points())} (rows x offsets): "
@@ -485,7 +760,8 @@ def run_on_hardware() -> None:
         plot_frames(frames, output_dir=out_dir / "png", camera="teledyne")
         print(f"Saved {len(frames)} frames to {out_dir}")
         # analyse_pickup(frames, scan, out_dir)
-        analyse_all_rows(frames, scan, out_dir)   # one row: same as analyse_pickup
+        # analyse_all_rows(frames, scan, out_dir)   # one row: same as analyse_pickup
+        analyse_run(frames, scan, out_dir)   # one spacing: same as analyse_all_rows
 
 
 # Importable (aod_slm_alignment_loop.py reuses fit_peak); only runs when started as a script.
@@ -493,6 +769,14 @@ if __name__ == "__main__":
     if "--analyse" in sys.argv:
         run_dir = Path(sys.argv[sys.argv.index("--analyse") + 1])
         # analyse_pickup(*load_run(run_dir), run_dir)
-        analyse_all_rows(*load_run(run_dir), run_dir)   # old runs have no "rows": one-row analysis as before
+        # analyse_all_rows(*load_run(run_dir), run_dir)   # old runs have no "rows": one-row analysis as before
+        analyse_run(*load_run(run_dir), run_dir)   # old runs have no "spacings_khz": analysed as before
+    elif _settings.get("ROW_LINE") and len(COLS) > 1 and "SLM_ALIGN_COLS" not in os.environ:
+        # ROW_LINE plays one X tone at the full X_AMP, so each column in COLS is its own run (fresh process + folder).
+        import subprocess
+        for c in COLS:
+            print(f"\n=== Column {c} ({COLS.index(c) + 1} of {len(COLS)}) ===")
+            subprocess.run([sys.executable, str(Path(__file__).resolve())],
+                           env={**os.environ, "SLM_ALIGN_COLS": str(c)}, check=True)
     else:
         run_on_hardware()

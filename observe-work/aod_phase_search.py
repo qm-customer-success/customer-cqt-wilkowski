@@ -28,7 +28,8 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / ".quarc" / "build"))
 from app.impl.aod_slm_transfer_experiment import (COLS, OFFSETS_X_KHZ, OFFSETS_Y_KHZ, ROUND_TRIP,  # noqa: E402
-                                                  multitone_peak, optimised_phases_2pi)
+                                                  cached_optimised_phases_2pi, multitone_peak,
+                                                  optimised_phases_2pi)
 from configuration import DataConfig, newman_phases_2pi  # noqa: E402
 
 N_CANDIDATES = 6     # extra low-peak phase sets tried in stage 1
@@ -112,7 +113,8 @@ def main() -> None:
     freqs = [int(DataConfig["tweezer_column_location"][c]) for c in COLS]
     n = len(freqs)
     candidates = [("off", np.zeros(n)), ("newman", np.asarray(newman_phases_2pi(n), float)),
-                  ("optimised", np.asarray(optimised_phases_2pi(freqs), float))]
+                  ("optimised", np.asarray(cached_optimised_phases_2pi(freqs), float))]
+    # ("optimised", np.asarray(optimised_phases_2pi(freqs), float))]
     for i, ph in enumerate(low_peak_sets(freqs, N_CANDIDATES + 1)):
         if all(distinct(canonical(ph), canonical(c)) for _, c in candidates):
             candidates.append((f"low-peak {i}", ph))

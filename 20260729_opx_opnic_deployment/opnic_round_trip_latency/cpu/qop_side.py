@@ -39,7 +39,7 @@ with program() as prog:
         latency_end.timestamps().save_all("ts_end")
 
 
-opx_ip = "192.168.88.245"
+opx_ip = "192.168.88.238"
 opx_port = 9510
 fem_index = 5
 

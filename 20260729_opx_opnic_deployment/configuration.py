@@ -99,6 +99,7 @@ end_freq_2 = int(freq_range_2[1])
 _data_config = __import__("json").loads(Path("/home/opxinterfacepc/Desktop/customer-cqt-wilkowski/observe-work/configuration/DATA_CONFIG_CQT.json").read_text())
 # column_IFs = np.array(_data_config["tweezer_row_location"], dtype=float)[0:10]
 column_IFs = np.array(_data_config["tweezer_row_location"], dtype=float)[0:22]
+# column_IFs = np.array(_data_config["tweezer_row_location"], dtype=float)[3:18]   # line of 15: the central 15 of 21
 # column_IFs = freq_range_1
 # row_IFs = freq_range_1
 # row_IFs = [698e5]
@@ -110,11 +111,11 @@ row_IFs = np.array(_data_config["tweezer_column_location"], dtype=float)[0:22]
 no_of_tones_col = len(column_IFs)
 no_of_tones_row = len(row_IFs)
 # phases_list = np.random.uniform(0, 1, size=total_number_of_tweezers)
-# phases_list = lambda N: np.arange(N) ** 2 / (2 * N)
-phases_list_1 = np.random.uniform(0, 1, size=no_of_tones_col)
-phases_list_2 = np.random.uniform(0, 1, size=no_of_tones_row)
-# x_phases_list = phases_list(total_number_of_tweezers)
-# y_phases_list = phases_list(total_number_of_tweezers)
+phases_list = lambda N: np.arange(N) ** 2 / (2 * N)
+# phases_list_1 = np.random.uniform(0, 1, size=no_of_tones_col)
+# phases_list_2 = np.random.uniform(0, 1, size=no_of_tones_row)
+x_phases_list = phases_list(total_number_of_tweezers)
+y_phases_list = phases_list(total_number_of_tweezers)
 # phases_list = np.zeros(total_number_of_tweezers)
 # duration of AOD constant pulse
 aod_const_len = 20 * u.ms
@@ -132,10 +133,8 @@ assert compensated_segment_length > 0, f"{compensated_segment_length=} must be p
 # must be < 0.49/MAX_NUMBER_OF_TWEEZERS_PER_FEM
 chirp_pulse_amplitude = 0.07
 # chirp_pulse_amplitude = 0.5 / MAX_NUMBER_OF_TWEEZERS_PER_FEM
-# Per-tone amplitude of each port, independent: tones on one port add up, so keep
-# (tones on that port) x amplitude < 0.49 V.
-row_pulse_amplitude = 0.09
-col_pulse_amplitude = 0.09
+row_pulse_amplitude = 0.5
+col_pulse_amplitude = 0.5
 
 # readout length
 readout_len = aod_const_len + (rampup_length + rampdown_length) * 2
