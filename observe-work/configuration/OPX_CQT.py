@@ -63,7 +63,11 @@ LOOPBACK_TRIGGER_ELEMENT = "loopback_trigger"
 # Dedicated TTL lines, each on its own digital output port -- not shared with
 # the loopback test pin or any analog line.
 IMAGING_TRIGGER_DIGITAL_OUTPUT = 3
-IMAGING_TRIGGER_LENGTH = 16  # ns
+IMAGING_TRIGGER_LENGTH = 4000  # ns; the camera trigger from main's readout/sorting (was 16)
+# main's readout/sorting play this as the camera trigger, so it is the imaging TTL line.
+CAMERA_TRIGGER_DIGITAL_OUTPUT = IMAGING_TRIGGER_DIGITAL_OUTPUT
+CAMERA_TRIGGER_LENGTH = IMAGING_TRIGGER_LENGTH
+CAMERA_TRIGGER_ELEMENT = "imaging_trigger"
 ARTIQ_TRIGGER_DIGITAL_OUTPUT = 2
 ARTIQ_TRIGGER_LENGTH = 16000  # ns
 
@@ -294,7 +298,7 @@ _elements[LOOPBACK_TRIGGER_ELEMENT] = {
             "buffer": 0,
         }
     },
-    "operations": {"pulse": LOOPBACK_TRIGGER_ELEMENT},  # qua_macros/triggers.py plays it as "pulse"
+    "operations": {LOOPBACK_TRIGGER_ELEMENT: LOOPBACK_TRIGGER_ELEMENT},  # qua_macros/triggers.py plays it by name
     "core": y_tweezer_elements[0],
 }
 _elements["detector"] = {
@@ -318,7 +322,7 @@ _elements["imaging_trigger"] = {
             "buffer": 0,
         }
     },
-    "operations": {"pulse": "imaging_trigger_pulse"},
+    "operations": {"pulse": "imaging_trigger_pulse", "trigger": "imaging_trigger_pulse"},  # "trigger": main's camera pulse
     "core": "trig_core",
 }
 _elements["artiq_trigger"] = {

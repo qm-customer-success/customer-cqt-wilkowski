@@ -7,7 +7,7 @@ collapses ``y_tweezer_IFs`` to a single tone. The 2D map is their separable prod
 the combined X/Y compensation multiplier.
 
 Coefficients are read from ``configuration/``. The figure is written under
-``data_local/YYYYMMDD/HHMMSS_xy_amplitude_validation/``.
+``data/YYYYMMDD/HHMMSS_xy_amplitude_validation/``.
 
 Run with::
 

@@ -12,7 +12,6 @@ from quarc_observe import (
     ThresholdConfig,
 )
 from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
-
 from shared import (
     CURRENT_DIR,
     DataConfig,
@@ -29,23 +28,26 @@ from shared import (
 )
 
 args = parse_capture_args(__doc__, default_output_dir(__file__))
-# args = parse_capture_args(
-#     __doc__,
-#     default_output_dir(__file__),
-#     configure=lambda parser: parser.set_defaults(opx="cs", opc="opc-3"),
-# )
+args = parse_capture_args(
+    __doc__,
+    default_output_dir(__file__),
+    # configure=lambda parser: parser.set_defaults(opx="cs", opc="opc-3"),
+)
 
 root = CURRENT_DIR
 args.output_dir.mkdir(parents=True, exist_ok=True)
 
-# `quarc.build` only lowers contracts already registered, and `app.impl.*` imports the
-# `generated.*` it writes, so register `app`, build, then import the implementation.
-quarc.discover("app")
+from app.modules.readout_experiment import ReadoutExperimentConfig
+
 quarc.build(root)
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / ".quarc" / "build"))
 
-classifier_cfg = ThresholdConfig(calibration_dir=DataConfig["calibration_bundle_dir"])
+from app.impl.readout_experiment import ReadoutExperiment
+
+# classifier_cfg = ThresholdConfig(calibration_dir=DataConfig["calibration_bundle_dir"])
+patch_size = calibration_patch_size(DataConfig["calibration_bundle_dir"])
+classifier_cfg = MatchedFilterConfig(calibration_dir=DataConfig["calibration_bundle_dir"], patch_size=patch_size)
 observe = quarc.module(
     Observe,
     target=args.opc,
@@ -55,16 +57,20 @@ observe = quarc.module(
     },
     config=ObserveModuleConfig(
         camera_config=camera_config(args.camera),
+        calibration_bundle="calibration_bundle",  # copied to the target on every deploy
         classifier_config=classifier_cfg,
         planner_config=ConditionalLoadConfig(),
         enable_latency_tracking=True,
         capture_last_frame=True,
     ),
 )
-from app.impl.readout_experiment import ReadoutExperiment
 
-ReadoutExperiment.FULL_ARRAY_LEN = DataConfig["grid_cols"] * DataConfig["grid_rows"]
-experiment = quarc.module(ReadoutExperiment, observe=observe, target=args.opx)
+experiment = quarc.module(
+    ReadoutExperiment,
+    observe=observe,
+    target=args.opx,
+    config=ReadoutExperimentConfig(full_array_len=DataConfig["grid_cols"] * DataConfig["grid_rows"]),
+)
 
 # run() reads out twice (beginning + end). One Observe, one deploy: the capture
 # runs on a background thread, concurrently with job.wait(), not ahead of it.
@@ -82,7 +88,7 @@ try:
     if job.status.trigger_error:
         raise RuntimeError(job.status.trigger_error)
     frame_init, frame_final = frames.result(timeout=90)
-    print_frame_timing(root)
+    print_frame_timing(root, save_path=args.output_dir / "latency.png")
     print_qua_timing(job)
 finally:
     job.stop()
@@ -97,4 +103,10 @@ data = fetch_job_result(
 )
 
 # plot the results
-plot_occupation_transfer(frame_init, frame_final, data["atom_location"]["value"], occ_mat_final)
+plot_occupation_transfer(
+    frame_init,
+    frame_final,
+    data["atom_location"]["value"],
+    occ_mat_final,
+    save_path=args.output_dir / "occupation_transfer.png",
+)

@@ -1,7 +1,8 @@
 """Kick off a program by waiting for the FEM external trigger."""
 
-from configuration import LOOPBACK_TRIGGER_ELEMENT
 from qm.qua import align, play, wait_for_trigger
+
+from configuration import LOOPBACK_TRIGGER_ELEMENT
 
 
 def wait_for_external_trigger(mode: int) -> None:
@@ -14,18 +15,16 @@ def wait_for_external_trigger(mode: int) -> None:
     ``LOOPBACK_TRIGGER_DIGITAL_OUTPUT`` to Ext Trig 2 for that path. *mode* 3:
     ARTIQ handshake -- the OPX only ever sends on ``artiq_trigger`` (its own
     dedicated digital output); receiving is always through the FEM's one
-    physical Ext Trig input, same as ``detector`` uses for mode 1, since that
-    port is fixed per-FEM regardless of which element's ``digitalInputs`` names
-    it. So: play the "go" pulse on ``artiq_trigger``, then block on ``detector``
-    for ARTIQ's "ready" edge, then block on ``detector`` again for its "done" edge.
+    physical Ext Trig input, same as ``detector`` uses for mode 1. So: play the
+    "go" pulse on ``artiq_trigger``, then block on ``detector`` for ARTIQ's
+    "ready" edge, then block on ``detector`` again for its "done" edge.
     """
     if mode == 0:
         return
-    # play() only schedules the digital waveform, if requested. The wait_for_trigger()
-    # blocks the detector core until rising edge in the Ext Trig 2.
-    # align() forces all elements to the same timeline.
-    elif mode == 2:
-        play("pulse", LOOPBACK_TRIGGER_ELEMENT)
+    # play() only schedules the digital waveform. The wait is the next statement
+    # and blocks the detector core, so the rising edge is what releases Ext Trig 2.
+    if mode == 2:
+        play(LOOPBACK_TRIGGER_ELEMENT, LOOPBACK_TRIGGER_ELEMENT)
     elif mode == 3:
         play("pulse", "artiq_trigger")
         align()

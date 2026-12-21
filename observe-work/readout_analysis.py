@@ -969,30 +969,37 @@ def plot_atom_sorting_results(
     results,
     *,
     column_IFs,
-    atom_location_list,
-    atom_target_list,
-    atom_final_list,
-    target_frequencies_full_python,
+    atom_location_list=None,
+    atom_target_list=None,
+    atom_final_list=None,
+    target_frequencies_full_python=None,
     row_IFs=None,
+    row_labels=None,
     max_hold_calibration=None,
     max_hold_base_amplitude=None,
     save_path=None,
     show=True,
 ):
-    """Plot all sorting rows through :func:`plot_results` plus occupations."""
+    """Plot all sorting rows through :func:`plot_results` plus optional occupations."""
     if "rows" not in results:
         raise KeyError("sorting results must contain a 'rows' entry")
     raw_rows = list(results["rows"])
-    nb_of_rows = len(atom_location_list)
+    show_occupation = (
+        atom_location_list is not None
+        and atom_target_list is not None
+        and atom_final_list is not None
+    )
+    nb_of_rows = len(atom_location_list) if show_occupation else len(raw_rows)
     if len(raw_rows) != nb_of_rows:
         raise ValueError(f"expected {nb_of_rows} ADC traces, got {len(raw_rows)}")
 
     # Row block is two columns wide; only the occupation strip needs three.
     # A full 3-column grid would leave a third of the canvas blank and that
     # empty area still costs raster time on every save.
-    fig = plt.figure(figsize=(9.5, 2.4 * (nb_of_rows + 1)))
+    n_outer = nb_of_rows + (1 if show_occupation else 0)
+    fig = plt.figure(figsize=(9.5, 2.4 * n_outer))
     outer = fig.add_gridspec(
-        nb_of_rows + 1,
+        n_outer,
         1,
         left=0.08,
         right=0.99,
@@ -1005,36 +1012,38 @@ def plot_atom_sorting_results(
         inner = outer[i].subgridspec(1, 2, width_ratios=_SPEC_HOLD_WIDTH_RATIOS, wspace=0.08)
         row_axes.append((fig.add_subplot(inner[0]), fig.add_subplot(inner[1])))
 
-    occ_inner = outer[-1].subgridspec(1, 3, wspace=0.35)
-    occ = dict(
-        atom_location_list=atom_location_list,
-        atom_target_list=atom_target_list,
-        atom_final_list=atom_final_list,
-    )
-    for j, kind in enumerate(OCCUPATION_MATRIX_KINDS):
-        plot_atom_occupation_matrix(
-            atom_occupation_matrix(kind, **occ),
-            ax=fig.add_subplot(occ_inner[j]),
-            title=kind.capitalize(),
-            column_IFs=column_IFs,
-            row_IFs=row_IFs,
+    if show_occupation:
+        occ_inner = outer[-1].subgridspec(1, 3, wspace=0.35)
+        occ = dict(
+            atom_location_list=atom_location_list,
+            atom_target_list=atom_target_list,
+            atom_final_list=atom_final_list,
         )
+        for j, kind in enumerate(OCCUPATION_MATRIX_KINDS):
+            plot_atom_occupation_matrix(
+                atom_occupation_matrix(kind, **occ),
+                ax=fig.add_subplot(occ_inner[j]),
+                title=kind.capitalize(),
+                column_IFs=column_IFs,
+                row_IFs=row_IFs,
+            )
 
     plot_data = None
     max_hold_axes = []
     pooled_rows = []
     for i, raw in enumerate(raw_rows):
         ax, ax_hold = row_axes[i]
+        label = row_labels[i] if row_labels is not None else f"Row {i + 1}"
         waveform = np.asarray(raw, dtype=float)
         if waveform.size < 32 or not np.any(np.abs(waveform) > 1e-12):
-            ax.set_title(f"Row {i + 1} (truncated in simulation or empty)")
+            ax.set_title(f"{label} (truncated in simulation or empty)")
             ax_hold.set_visible(False)
             continue
         row_results = dict(results)
         row_results["waveform"] = waveform
         _row_fig, plot_data = plot_results(
             row_results,
-            title=f"Row {i + 1}",
+            title=label,
             show=False,
             ax_spec=ax,
             ax_hold=ax_hold,
@@ -1044,13 +1053,18 @@ def plot_atom_sorting_results(
             defer_max_hold_reference=True,
             return_plot_data=True,
         )
-        _annotate_sorting_row(
-            ax,
-            plot_data["times"],
-            column_IFs,
-            atom_location_list[i],
-            target_frequencies_full_python[i],
-        )
+        if atom_location_list is not None and target_frequencies_full_python is not None:
+            _annotate_sorting_row(
+                ax,
+                plot_data["times"],
+                column_IFs,
+                atom_location_list[i],
+                target_frequencies_full_python[i],
+            )
+        else:
+            x_min, x_max = ax.get_xlim()
+            ax.hlines(np.asarray(column_IFs, dtype=float), x_min, x_max, colors="k", linewidths=1, linestyles=(0, (10, 5)))
+            ax.set_xlim(x_min, x_max)
         max_hold_axes.append(ax_hold)
         if plot_data["max_hold_reference"] is not None:
             pooled_rows.append(
@@ -1084,22 +1098,26 @@ def save_atom_sorting_plot_data(
     *,
     column_IFs,
     row_IFs,
-    atom_location_list,
-    atom_target_list,
-    atom_final_list,
-    target_frequencies_full_python,
+    atom_location_list=None,
+    atom_target_list=None,
+    atom_final_list=None,
+    target_frequencies_full_python=None,
     extra=None,
 ):
-    """Save traces and occupation matrices so the sorting figure can be replotted offline."""
+    """Save traces and optional occupation matrices so the sorting figure can be replotted offline."""
     payload = dict(
         raw_data=np.asarray(raw_rows, dtype=object),
         column_IFs=np.asarray(column_IFs),
         row_IFs=np.asarray(row_IFs),
-        atom_location_list=np.asarray(atom_location_list),
-        atom_target_list=np.asarray(atom_target_list),
-        atom_final_list=np.asarray(atom_final_list),
-        target_frequencies_full_python=np.asarray(target_frequencies_full_python),
     )
+    if atom_location_list is not None:
+        payload["atom_location_list"] = np.asarray(atom_location_list)
+    if atom_target_list is not None:
+        payload["atom_target_list"] = np.asarray(atom_target_list)
+    if atom_final_list is not None:
+        payload["atom_final_list"] = np.asarray(atom_final_list)
+    if target_frequencies_full_python is not None:
+        payload["target_frequencies_full_python"] = np.asarray(target_frequencies_full_python)
     if extra:
         payload.update(extra)
     np.savez_compressed(path, **payload)

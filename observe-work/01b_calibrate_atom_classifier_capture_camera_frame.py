@@ -18,16 +18,16 @@ from shared import (
 matplotlib.use("TkAgg")
 
 
-MAX_IMAGES = 100
+MAX_IMAGES = 200
 TRAIN_FRAC = 0.7
 RNG_SEED = 42
 REFERENCE_FRAME_IDX = 0
 USE_CROPPED_REFERENCE = False
-OUTPUT_DIR = Path("classical/data/calibration_bundle_test")
+OUTPUT_DIR = Path("calibration_bundle")
 
 
-# Calibration frames stay under classical/data with the bundle.
-args = parse_capture_args(__doc__, CURRENT_DIR / "classical/data" / Path(__file__).stem)
+# Calibration frames go inside the bundle, so every deploy ships them.
+args = parse_capture_args(__doc__, CURRENT_DIR / "calibration_bundle" / Path(__file__).stem)
 frames = capture_frames(
     camera=args.camera,
     target=args.opc,

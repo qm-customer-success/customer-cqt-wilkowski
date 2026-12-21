@@ -4,7 +4,7 @@
 Run once per axis. The magnitudes are written to
 ``configuration/{axis}_amplitude_data.csv`` so ``amplitude_calibration.py`` can
 fit them, and the plot plus QUA debug script go under
-``data_local/YYYYMMDD/HHMMSS_amplitude_acquisition_<axis>/``.
+``data/YYYYMMDD/HHMMSS_amplitude_acquisition_<axis>/``.
 
 Set ``SWEEP_AXIS`` to ``"x"`` or ``"y"``, or pass that axis on the command line.
 """

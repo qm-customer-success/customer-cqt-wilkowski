@@ -13,7 +13,7 @@ TRAIN_FRAC = 0.7
 RNG_SEED = 42
 REFERENCE_FRAME_IDX = None
 USE_CROPPED_REFERENCE = False
-OUTPUT_DIR = Path(__file__).parent / "classical/data/calibration_bundle"
+OUTPUT_DIR = Path("calibration_bundle")
 
 calibrate_atom_classifier(
     image_dir=IMAGE_DIR,

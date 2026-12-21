@@ -1,6 +1,7 @@
 # %%
 import matplotlib.pyplot as plt
 import numpy as np
+
 from shared import DataConfig
 
 GRID_ROWS = 11
@@ -12,12 +13,10 @@ ATOM_TARGET_LOCATION = np.tile(atom_target_row, (GRID_ROWS, 1)).tolist()
 
 # Frequency of each column and row the tweezers address. Spacing may be non-uniform;
 # linspace is the uniform case.
-IF_START_ROW = 6686e4
-IF_STOP_ROW = IF_START_ROW + GRID_ROWS * 75e4
-IF_START_COL = 6574e4
-IF_STOP_COL = IF_START_COL + GRID_COLS * 75e4
-TWEEZER_COLUMN_LOCATION = np.linspace(IF_START_COL, IF_STOP_COL, GRID_COLS).astype(int).tolist()
-TWEEZER_ROW_LOCATION = np.linspace(IF_START_ROW, IF_STOP_ROW, GRID_ROWS).astype(int).tolist()
+IF_START = 80e6
+IF_STOP = 120e6
+TWEEZER_COLUMN_LOCATION = np.linspace(IF_START, IF_STOP, GRID_COLS).astype(int).tolist()
+TWEEZER_ROW_LOCATION = np.linspace(IF_START, IF_STOP, GRID_ROWS).astype(int).tolist()
 
 DataConfig["grid_rows"] = GRID_ROWS
 DataConfig["grid_cols"] = GRID_COLS

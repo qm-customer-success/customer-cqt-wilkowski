@@ -11,9 +11,7 @@ the same way `02a_occupation_transfer.py` brackets `ReadoutExperiment` with two 
 """
 
 import argparse
-import importlib
 import sys
-from pathlib import Path
 
 import numpy as np
 import quarc
@@ -36,6 +34,7 @@ from shared import (
 
 
 def _sorting_args(parser: argparse.ArgumentParser) -> None:
+    # parser.set_defaults(opx="cs", opc="opc-3")
     parser.add_argument(
         "--loopback_readout",
         action=argparse.BooleanOptionalAction,
@@ -45,48 +44,10 @@ def _sorting_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--trigger_mode",
         type=int,
-        choices=(0, 1, 2, 3),
+        choices=(0, 1, 2),
         default=0,
-        help="0: start immediately. 1: block on Ext Trig. 2: pulse the digital output cabled to "
-        "Ext Trig. 3: ARTIQ handshake (send 'go' on artiq_trigger, wait for ARTIQ's 'done').",
+        help="0: start immediately. 1: block on Ext Trig. 2: pulse the digital output cabled to Ext Trig.",
     )
-    parser.add_argument(
-        "--artiq-experiment",
-        default=None,
-        help="cqt-naa runner to trigger alongside the OPX job, e.g. "
-        "experiments/tof_tweezer/tof_tweezer_run.py (default: none)",
-    )
-
-
-CQT_NAA_ROOT = Path("/home/opxinterfacepc/Desktop/cqt-naa")
-
-
-def _start_artiq_sequence(runner_path) -> None:
-    """Run a cqt-naa ARTIQ experiment runner in-process -- imports its module and
-    calls its own `run()` directly, no subprocess, no separate interpreter.
-    `run()` submits with `wait=True` internally, so this call blocks until the
-    ARTIQ sequence actually finishes before returning.
-
-    Needs sipyco/pyyaml/requests importable in THIS process. pyyaml/requests
-    come from this project's own env; sipyco ships only with the Nix ARTIQ
-    install (not PyPI), so its site-packages dir is added to sys.path below.
-
-    Requires `artiq_session` already running in cqt-naa/controller/ARTIQ in a
-    separate terminal -- this only submits to that master's scheduler, it does
-    not start one.
-
-    Call this AFTER `job = quarc.run(experiment.run, ...)` has deployed the OPX,
-    not before and not from inside the QUA module -- the OPX needs to already be
-    running and parked at its own `wait_for_trigger` before ARTIQ can usefully be
-    kicked off, otherwise there is no real-time window where the two can actually
-    exchange trigger edges. See the conversation history.
-    """
-    runner_path = Path(runner_path)
-    sys.path.insert(0, str(runner_path.parent))
-    sys.path.insert(0, "/home/opxinterfacepc/.nix-profile/lib/python3.13/site-packages")
-
-    runner_module = importlib.import_module(runner_path.stem)
-    runner_module.run()
 
 
 args = parse_capture_args(__doc__, default_output_dir(__file__), configure=_sorting_args)
@@ -94,24 +55,13 @@ args = parse_capture_args(__doc__, default_output_dir(__file__), configure=_sort
 root = CURRENT_DIR
 args.output_dir.mkdir(parents=True, exist_ok=True)
 
-# `quarc.build` only lowers contracts already registered, and `app.impl.*` imports the
-# `generated.*` it writes, so register `app`, build, then import the implementation.
-quarc.discover("app")
+from app.modules.sorting_experiment import SortingExperimentConfig
+
 quarc.build(root)
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / ".quarc" / "build"))
 
 from app.impl.sorting_experiment import SortingExperiment
-
-SortingExperiment.CHECK_READOUT_WITH_LOOPBACK = args.loopback_readout
-SortingExperiment.TRIGGER_MODE = args.trigger_mode
-SortingExperiment.ATOM_TARGET_LOCATION = DataConfig["atom_target_location"]
-SortingExperiment.TWEEZER_COLUMN_LOCATION = DataConfig["tweezer_column_location"]
-SortingExperiment.TWEEZER_ROW_LOCATION = DataConfig["tweezer_row_location"]
-
-assert len(DataConfig["tweezer_column_location"]) == DataConfig["grid_cols"]
-assert len(DataConfig["tweezer_row_location"]) == DataConfig["grid_rows"]
-assert np.shape(DataConfig["atom_target_location"]) == (DataConfig["grid_cols"], DataConfig["grid_rows"])
 
 from amplitude_calibration import check_tweezer_computation_latency
 from configuration import all_tweezer_elements, segment_length, x_tweezer_max_amplitude
@@ -124,7 +74,7 @@ from readout_analysis import (
     save_atom_sorting_plot_data,
 )
 
-# Target and tweezer frequencies are the DataConfig values the QUA program is built from.
+# Target and tweezer frequencies are read from DataConfig by the QUA program too.
 # The initial occupation is the camera capture, so it is only known after the job.
 plan = SortingExperiment.build_sort_plan()
 x_amp_calibration, y_amp_calibration = SortingExperiment.load_amp_calibration()
@@ -144,13 +94,22 @@ observe = quarc.module(
     },
     config=ObserveModuleConfig(
         camera_config=camera_config(args.camera),
+        calibration_bundle="calibration_bundle",  # copied to the target on every deploy
         classifier_config=classifier_cfg,
         planner_config=ConditionalLoadConfig(),
         enable_latency_tracking=True,
         capture_last_frame=True,
     ),
 )
-experiment = quarc.module(SortingExperiment, observe=observe, target=args.opx)
+experiment = quarc.module(
+    SortingExperiment,
+    observe=observe,
+    target=args.opx,
+    config=SortingExperimentConfig(
+        check_readout_with_loopback=args.loopback_readout,
+        trigger_mode=args.trigger_mode,
+    ),
+)
 
 fig_dir = args.output_dir
 print(f"Saving collection to {fig_dir}")
@@ -161,28 +120,18 @@ camera_fig_path = fig_dir / "camera_before_after.png"
 
 debug_path.write_text(quarc.render(experiment, root=root, debug=quarc.Debug(level=quarc.INFO, timing=True)))
 print(f"Saved QUA debug script to {debug_path}")
+
 # run() captures two frames (before + after the sort). One Observe, one deploy: the capture
 # runs on a background thread, concurrently with job.wait(), not ahead of it.
-# Mode 3 blocks on ARTIQ's own edge for as long as it takes. Leave the call unbounded
-# so interrupting the kernel is the cancel. Other modes finish on their own (mode 1,
-# Ext Trig from unrelated equipment, now gets the fixed 180s ceiling too).
-waiting_for_external = args.trigger_mode == 3
-
+# Mode 1 blocks on an external edge for as long as it takes. Leave the call unbounded
+# so interrupting the kernel is the cancel. Other modes finish on their own.
+waiting_for_external = args.trigger_mode == 1
 job = quarc.run(
     experiment.run,
     root=root,
     debug=quarc.Debug(level=quarc.INFO, timing=True),
-    timeouts=quarc.timeouts(unary_call=None if waiting_for_external else 120)
+    timeouts=quarc.timeouts(unary_call=None if waiting_for_external else 120),
 )
-
-# Only now is the OPX actually deployed and (with --trigger_mode 3) parked at its
-# own wait_for_trigger -- safe to kick off ARTIQ. Calling this any earlier (or from
-# inside the QUA module) fires it during program compilation, before the OPX exists
-# as a running thing at all, which is why it previously timed out waiting for a
-# trigger the OPX had no way to have sent yet.
-# if args.artiq_experiment:
-#     _start_artiq_sequence(CQT_NAA_ROOT / args.artiq_experiment)
-
 try:
     frames = capture_frames_async(job, count=2)
     # job.wait's timeout is a float ceiling. Mode 1 has no ceiling; interrupt to cancel.
@@ -190,7 +139,7 @@ try:
     if job.status.trigger_error:
         raise RuntimeError(job.status.trigger_error)
     frame_init, frame_final = frames.result(timeout=90)
-    print_frame_timing(root)
+    print_frame_timing(root, save_path=fig_dir / "latency.png")
     print_qua_timing(job)
 finally:
     job.stop()
@@ -202,7 +151,7 @@ plot_sorting_camera_frames(frame_init, frame_final, occ_mat_init, occ_mat_final,
 
 # One fetch: occupation, detector ADC (when looped back), and chirp timestamps.
 stream_names = ["atom_location", *(f"t_{element}" for element in all_tweezer_elements)]
-if SortingExperiment.CHECK_READOUT_WITH_LOOPBACK:
+if args.loopback_readout:
     stream_names.append("raw_data")
 captured = fetch_job_result(
     job,
@@ -220,7 +169,7 @@ print_2d(atom_location_list)
 print("Expected final occupation matrix:")
 print_2d(atom_final_list)
 
-if SortingExperiment.CHECK_READOUT_WITH_LOOPBACK:
+if args.loopback_readout:
     spec_start, spec_stop = if_axis_limits(plan.column_IFs)
     rows = adc_traces_to_volts(captured["raw_data"]["value"])
     results = {
@@ -246,6 +195,7 @@ if SortingExperiment.CHECK_READOUT_WITH_LOOPBACK:
         max_hold_calibration=x_amp_calibration,
         max_hold_base_amplitude=x_tweezer_max_amplitude,
         save_path=fig_path,
+        show=False,
         **_plot_kwargs,
     )
     save_atom_sorting_plot_data(
@@ -265,6 +215,7 @@ check_tweezer_computation_latency(
     y_amp_calibration,
     tolerance_cc=5,
     file_name=SortingExperiment.__name__,
+    save_path=fig_dir / "segment_latency_check.png",
     streams=captured,
 )
 

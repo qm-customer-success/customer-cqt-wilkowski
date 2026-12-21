@@ -144,8 +144,8 @@
             0
         ]
     ],
-    "calibration_bundle_dir": "classical/data/calibration_bundle",
-    "calibration_frames_dir": "classical/data/synthetic_11x11_k0.00e+00",
+    "calibration_bundle_dir": "calibration_bundle",
+    "calibration_frames_dir": "calibration_bundle/synthetic_11x11_k0.00e+00",
     "frame_height": 256,
     "frame_width": 256,
     "grid_cols": 11,

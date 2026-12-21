@@ -4,6 +4,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+
 from shared import CURRENT_DIR, DataConfig, plot_frame
 
 
@@ -173,10 +174,10 @@ def radial_warp(coords, k=2e-5):
     )
 
 
-GRID_ROWS = 11
-GRID_COLS = 11
+GRID_ROWS = DataConfig["grid_rows"]
+GRID_COLS = DataConfig["grid_cols"]
 RADIAL_DISTORTION_K = 0  # not supported by the current classifier
-FRAMES = 20
+FRAMES = 100
 IMAGE_H = 256
 IMAGE_W = 256
 SPACING = 10
@@ -194,7 +195,7 @@ frame, occupancy, coords = generate_atom_frame(
 plot_frame(frame)
 
 # %%
-FRAMES_DIR = Path("classical/data") / f"synthetic_{GRID_ROWS}x{GRID_COLS}_k{RADIAL_DISTORTION_K:.2e}"
+FRAMES_DIR = Path("calibration_bundle") / f"synthetic_{GRID_ROWS}x{GRID_COLS}_k{RADIAL_DISTORTION_K:.2e}"
 DATA_DIR = CURRENT_DIR / FRAMES_DIR
 GENERATE_NEW_DATA = True
 if DATA_DIR.exists():

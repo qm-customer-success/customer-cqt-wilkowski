@@ -1,9 +1,7 @@
 {
-    "software_trigger": false,
-    "camera_index": 0,
-    "exposure_us": 150000.0,
-    "roi_offset_x": 789,
-    "roi_offset_y": 475,
-    "roi_cols": 208,
-    "roi_rows": 208
+  "camera_index": 0,
+  "exposure_us": 1,
+  "roi_cols": 512,
+  "roi_rows": 252,
+  "software_trigger": false
 }

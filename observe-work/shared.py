@@ -6,6 +6,7 @@ from typing import Collection
 import matplotlib.pyplot as plt
 import numpy as np
 import quarc
+
 from configuration import DataConfig, TeledyneConfig
 
 CURRENT_DIR = Path(__file__).parent
@@ -27,11 +28,6 @@ def select_grid(all_positions, image_center, a_row, a_col, *, n_rows, n_cols):
     basis = np.column_stack([np.asarray(a_row, float), np.asarray(a_col, float)])
     offset = np.linalg.solve(basis, (positions - origin).T).T
     lattice_ij = np.rint(offset).astype(int)
-    for _ in range(3):
-        design = np.column_stack([np.ones(len(positions)), lattice_ij])
-        coef, *_ = np.linalg.lstsq(design, positions, rcond=None)
-        origin, basis = coef[0], coef[1:].T
-        lattice_ij = np.rint(np.linalg.solve(basis, (positions - origin).T).T).astype(int)
     predicted = origin + lattice_ij @ basis.T
     residual = np.linalg.norm(positions - predicted, axis=1)
     spacing = 0.5 * (np.linalg.norm(basis[:, 0]) + np.linalg.norm(basis[:, 1]))
@@ -76,27 +72,6 @@ def select_grid(all_positions, image_center, a_row, a_col, *, n_rows, n_cols):
     return np.rint(np.vstack(chosen)).astype(np.int32)
 
 
-def refine_lattice(all_positions, image_center, a_row, a_col):
-    """Refit the lattice steps on all peaks, growing outwards from the centre.
-
-    compute_lattice_vectors can be 1-2 px off per step (seen: 15.1/13.9 px for a
-    13.0 px lattice). On a 21x21 grid that puts the outer peaks one site off, so
-    the fit is grown ring by ring and each ring is indexed with the better steps.
-    """
-    positions = np.asarray(all_positions, dtype=float)
-    origin = positions[int(np.argmin(np.linalg.norm(positions - image_center, axis=1)))]
-    basis = np.column_stack([a_row, a_col])
-    spacing = 0.5 * (np.linalg.norm(a_row) + np.linalg.norm(a_col))
-    for radius in (2.5, 4, 6, 9, 13, np.inf):   # in lattice sites
-        ij = np.rint(np.linalg.solve(basis, (positions - origin).T).T)
-        residual = np.linalg.norm(positions - origin - ij @ basis.T, axis=1)
-        use = (np.linalg.norm(positions - origin, axis=1) < radius * spacing) & (residual < 0.3 * spacing)
-        coef, *_ = np.linalg.lstsq(np.column_stack([np.ones(use.sum()), ij[use]]), positions[use], rcond=None)
-        origin, basis = coef[0], coef[1:].T
-        spacing = 0.5 * (np.linalg.norm(basis[:, 0]) + np.linalg.norm(basis[:, 1]))
-    return basis[:, 0], basis[:, 1]
-
-
 def calibrate_atom_classifier(
     image_dir,
     grid_rows=None,
@@ -106,7 +81,7 @@ def calibrate_atom_classifier(
     rng_seed=42,
     reference_frame_idx=None,
     use_cropped_reference=False,
-    output_dir="classical/data/calibration_bundle",
+    output_dir="calibration_bundle",
 ):
     from quarc_observe.calibration.bundle import CalibrationBundle, ValidationMetrics
     from quarc_observe.calibration.classifiers import (
@@ -143,8 +118,6 @@ def calibrate_atom_classifier(
         a_row = -a_row
     if a_col[1] < 0:
         a_col = -a_col
-    a_row, a_col = refine_lattice(all_positions, image_center, a_row, a_col)
-    print(f"Refined lattice (fit to all atoms): a_row={a_row}, a_col={a_col}")
     spacing = int(round(0.5 * (np.linalg.norm(a_row) + np.linalg.norm(a_col))))
     # extract_patches slices with round(center ± spacing/2). An odd spacing
     # lands on .5 and comes back one pixel short.
@@ -246,7 +219,6 @@ def calibrate_atom_classifier(
     plot_atom_grid(bundle, ax=axes[0])
     plot_validation_summary(metrics, ax=axes[1])
     plt.tight_layout()
-    fig.savefig(img_path.parent / "calibration_sites.png", dpi=120)   # next to frames/, in the run folder
     plt.show()
     print(bundle)
 
@@ -260,49 +232,10 @@ def calibrate_atom_classifier(
         assert loaded.n_atoms == bundle.n_atoms
         assert loaded.has_matched_filter == bundle.has_matched_filter
         print("Roundtrip OK")
-        save_tweezer_info_txt(saved)   # readable copy of the per-tweezer numbers (the bundle files are binary)
     else:
         print("No output directory provided, skipping save and load")
 
     return bundle
-
-
-def save_tweezer_info_txt(bundle_dir):
-    """Write tweezer_info.txt into a calibration bundle: one line per tweezer site with its camera position,
-    its AOD (row, col), the two classifier thresholds and how often it was bright in the calibration frames.
-    Only adds this text file; the bundle's own files are not touched. Square grid assumed for the AOD columns.
-    """
-    from quarc_observe.calibration.bundle import CalibrationBundle
-
-    bundle_dir = Path(bundle_dir)
-    bundle = CalibrationBundle.load(bundle_dir)
-    n_sites = bundle.n_atoms
-    n_rows, n_cols = (int(v) for v in bundle.lattice_vectors["grid"])
-    y_px, x_px = np.asarray(bundle.atom_positions, dtype=float).T   # positions are stored as (y, x) pixels
-    bright_fraction = np.asarray(bundle.labels).reshape(n_sites, -1).mean(axis=1)
-    acc = bundle.validation
-    lines = [
-        f"# Tweezer sites of {bundle_dir.name}: {n_rows} x {n_cols} grid, patch {bundle.patch_size} px",
-        f"# Bundle accuracy (all sites): matched filter {acc.matched_filter_accuracy:.4f}, "
-        f"threshold {acc.threshold_accuracy:.4f}",
-        "# site = classifier index (row-major camera grid). AOD tweezer (aod_row, aod_col) sits at camera "
-        "(cam_row, cam_col) = (aod_col, n-1-aod_row).",
-        "# threshold: raw camera counts (mean over the patch, NOT normalised); occupied if the patch mean is ABOVE it.",
-        "# mf_threshold: matched-filter score (arbitrary units, NOT normalised); occupied if the score is BELOW it.",
-        "# bright_fraction: 0-1, share of the calibration frames this site was labelled occupied.",
-        "# Load with np.loadtxt(path): every line starting with # is skipped.",
-        f"#{'site':>4}{'cam_row':>9}{'cam_col':>9}{'aod_row':>9}{'aod_col':>9}{'x_px':>9}{'y_px':>9}"
-        f"{'threshold':>11}{'mf_threshold':>14}{'bright_fraction':>17}",
-    ]
-    for site in range(n_sites):
-        cam_row, cam_col = divmod(site, n_cols)
-        aod_row, aod_col = n_cols - 1 - cam_col, cam_row   # classifier (c, n-1-r) <- AOD (r, c)
-        lines.append(f"{site:>5}{cam_row:>9}{cam_col:>9}{aod_row:>9}{aod_col:>9}{x_px[site]:>9.2f}{y_px[site]:>9.2f}"
-                     f"{bundle.thresholds[site]:>11.3f}{bundle.mf_thresholds[site]:>14.3f}{bright_fraction[site]:>17.3f}")
-    out_file = bundle_dir / "tweezer_info.txt"
-    out_file.write_text("\n".join(lines) + "\n")
-    print(f"Per-tweezer info saved to {out_file}")
-    return out_file
 
 
 def plot_frame(frame, save_path=None, title=None):
@@ -322,14 +255,14 @@ def plot_frame(frame, save_path=None, title=None):
 
 
 def default_output_dir(file) -> Path:
-    """``data_local/YYYYMMDD/HHMMSS_<script>/`` for one run.
+    """``data/YYYYMMDD/HHMMSS_<script>/`` for one run.
 
-    Calibration and synthetic datasets stay under ``classical/data``.
+    Calibration and synthetic datasets stay under ``data``.
     """
     from datetime import datetime
 
     now = datetime.now()
-    return CURRENT_DIR / "data_local" / now.strftime("%Y%m%d") / f"{now.strftime('%H%M%S')}_{Path(file).stem}"
+    return CURRENT_DIR / "data" / now.strftime("%Y%m%d") / f"{now.strftime('%H%M%S')}_{Path(file).stem}"
 
 
 def parse_capture_args(description, output_dir, configure=None):
@@ -344,7 +277,7 @@ def parse_capture_args(description, output_dir, configure=None):
 
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("camera", choices=("mock", "teledyne"), nargs="?", default="mock")
-    parser.add_argument("--opc", default="opc")
+    parser.add_argument("--opc", default="local")
     parser.add_argument("--opx", default="opx")
     parser.add_argument("--output_dir", type=Path, default=output_dir)
     parser.add_argument("--frames", type=int, default=1, help="number of frames to capture")
@@ -391,8 +324,7 @@ def frame_as_array(client, camera_index: int = 0):
     return last_frame(client, camera_index)
 
 
-def capture_frames_async(job, count, instance="Observe", camera_index=0, timeout=90.0, poll=0.02,
-                         allow_missing=False):
+def capture_frames_async(job, count, instance="Observe", camera_index=0, timeout=90.0, poll=0.02):
     """Collect `count` readouts' frames from a running job, on a background thread.
 
     Starts polling immediately and returns a `concurrent.futures.Future` of a list of
@@ -406,9 +338,6 @@ def capture_frames_async(job, count, instance="Observe", camera_index=0, timeout
     pull runs on its own worker as soon as it's detected, so a slow pull for frame N
     never blocks noticing frame N+1 land. gRPC multiplexes concurrent calls over one
     channel fine, so all pulls share the single connected client.
-
-    With ``allow_missing=True`` a frame that is skipped or overwritten comes back as ``None``
-    (and is counted in a printed note) instead of failing the whole capture.
     """
     import time
     from concurrent.futures import ThreadPoolExecutor
@@ -439,28 +368,12 @@ def capture_frames_async(job, count, instance="Observe", camera_index=0, timeout
                     current = -1  # frame_info raises until the first readout completes
                 if current > seen:
                     if current - seen > 1:
-                        if not allow_missing:
-                            raise RuntimeError(f"frame {seen + 1} was overwritten by frame {current} before it was read")
-                        for skipped in range(seen + 1, min(current, count)):
-                            pulls[skipped] = None   # never seen: Observe already holds a later frame
-                    if current < count:
-                        pulls[current] = pull_pool.submit(_pull, client, current)
+                        raise RuntimeError(f"frame {seen + 1} was overwritten by frame {current} before it was read")
+                    pulls[current] = pull_pool.submit(_pull, client, current)
                     seen = current
                 else:
                     time.sleep(poll)
-            if not allow_missing:
-                return [pulls[i].result(timeout=timeout) for i in range(count)]
-            frames, missing = [], []
-            for i in range(count):
-                try:
-                    frames.append(pulls[i].result(timeout=timeout) if pulls[i] is not None else None)
-                except Exception:
-                    frames.append(None)
-                if frames[-1] is None:
-                    missing.append(i)
-            if missing:
-                print(f"NOTE: {len(missing)}/{count} frames missing (e.g. frame {missing[0]})")
-            return frames
+            return [pulls[i].result(timeout=timeout) for i in range(count)]
 
     pool = ThreadPoolExecutor(max_workers=1)
     future = pool.submit(_collect)
@@ -468,9 +381,9 @@ def capture_frames_async(job, count, instance="Observe", camera_index=0, timeout
     return future
 
 
-def print_frame_timing(root: Path) -> None:
-    """Print per-frame latency from the newest Observe log under `root`."""
-    from quarc_observe.latency import parse_observe_log
+def print_frame_timing(root: Path, save_path: Path | None = None) -> None:
+    """Print per-frame latency from the newest Observe log under `root`, and optionally save its plot."""
+    from quarc_observe.latency import arrays_from_frames, parse_observe_log, plot_latency
 
     logs = list((root / ".quarc" / "build" / ".qmctl" / "logs").glob("*/Observe.log"))
     if not logs:
@@ -483,6 +396,21 @@ def print_frame_timing(root: Path) -> None:
             f"plan={frame_timing['plan']}µs total={frame_timing['total']}µs "
             f"actions={frame_timing['actions']}"
         )
+    if save_path is not None and frames:
+        # plot_latency calls plt.show() internally; intercept it to save without blocking.
+        orig_show = plt.show
+
+        def _save_only(*_args, **_kwargs):
+            fig = plt.gcf()
+            fig.savefig(str(save_path), dpi=150)
+            plt.close(fig)
+
+        plt.show = _save_only
+        try:
+            plot_latency(*arrays_from_frames(frames))
+        finally:
+            plt.show = orig_show
+        print(f"Saved latency figure to {save_path}")
 
 
 def print_qua_timing(job, timeout: float = 10.0) -> None:
@@ -543,6 +471,7 @@ def capture_frames(camera, target, n_frames=1, interval=0.2, root=None):
         transport=quarc.Transport.GRPC,
         config=ObserveModuleConfig(
             camera_config=camera_config(camera),
+            calibration_bundle="calibration_bundle",  # copied to the target on every deploy
             classifier_config=MockClassifierConfig(),
             planner_config=NoOpPlannerConfig(),
             enable_latency_tracking=True,
@@ -650,13 +579,16 @@ def load_frame_from_dir(frame_dir, max_n_frames=100, return_path=False, randomiz
     frame_path_list = []
     frame_dir = Path(frame_dir)
     frame_files = [file for file in frame_dir.glob("*.*") if file.suffix in FRAME_LOADERS]
-
     if randomized:
         random.shuffle(frame_files)
     for file in frame_files[:max_n_frames]:
-        frame = load_frame(file)
-        frame_list.append(frame)
-        frame_path_list.append(file)
+        try:
+            frame = load_frame(file)
+            frame_list.append(frame)
+            frame_path_list.append(file)
+        except Exception as e:
+            # print(f"Error loading frame {file}: {e}")
+            continue
 
     print(f"Loaded {len(frame_list)} frames from {frame_dir}")
     if return_path:
@@ -726,7 +658,7 @@ def plot_frames(frames, output_dir=None, occupancies=None, classifier_dir=None, 
             print(f"Saved frame {i:04d} to {path}")
 
 
-def plot_occupation_transfer(frame_init, frame_final, occ_mat_init, occ_mat_final):
+def plot_occupation_transfer(frame_init, frame_final, occ_mat_init, occ_mat_final, save_path=None):
     """Plot captured frames alongside occupancy matrices for an occupation-transfer run.
 
     `occ_mat_init`/`occ_mat_final` may be flat or already shaped to the grid — both are
@@ -765,6 +697,9 @@ def plot_occupation_transfer(frame_init, frame_final, occ_mat_init, occ_mat_fina
     ax[1, 1].set_aspect("equal")
     ax[1, 1].set_title("Final vs target")
     plt.tight_layout()
+    if save_path is not None:
+        fig.savefig(str(save_path), dpi=150)
+        print(f"Saved occupation transfer figure to {save_path}")
     plt.show()
 
 
@@ -797,6 +732,179 @@ def plot_sorting_camera_frames(frame_init, frame_final, occ_mat_init, occ_mat_fi
     if save_path is not None:
         fig.savefig(str(save_path), dpi=150)
         print(f"Saved camera before/after figure to {save_path}")
+    plt.show()
+
+
+def plot_sorting_moves(frame, occ_mat, moves, calibration_dir, *, target_pattern="compact", save_path=None):
+    """Visualize planned (source, target) moves over the initial frame via `plot_sorting_plan`."""
+    from quarc_observe.calibration import CalibrationBundle
+    from quarc_observe.calibration.visualization import plot_sorting_plan, rows_left_target_indices
+
+    bundle = CalibrationBundle.load(Path(calibration_dir))
+    occupancy = np.asarray(occ_mat).astype(np.int8).reshape(-1)
+    move_pairs = [(int(s), int(d)) for s, d in np.asarray(moves).reshape(-1, 2)]
+    kwargs = {}
+    if target_pattern == "rows_left":
+        xy = np.column_stack((bundle.atom_positions[:, 1], bundle.atom_positions[:, 0]))
+        kwargs = dict(
+            target_indices=rows_left_target_indices(xy, occupancy),
+            target_outline="sites",
+            target_label="rows_left target",
+        )
+    elif target_pattern != "compact":
+        kwargs = dict(
+            target_indices=np.arange(int(occupancy.sum())),
+            target_outline="sites",
+            target_label=f"{target_pattern} (0..N-1)",
+        )
+    fig, axs = plt.subplots(1, 2, figsize=(12, 6))
+    plot_sorting_plan(frame, bundle, occupancy, move_pairs, axs=axs, **kwargs)
+    pos = bundle.atom_positions
+    for idx, (s, d) in enumerate(move_pairs, start=1):
+        mx = 0.5 * (pos[s, 1] + pos[d, 1])
+        my = 0.5 * (pos[s, 0] + pos[d, 0])
+        axs[0].text(
+            mx,
+            my,
+            str(idx),
+            color="yellow",
+            fontsize=6,
+            ha="center",
+            va="center",
+            bbox=dict(boxstyle="round,pad=0.1", fc="black", ec="none", alpha=0.6),
+        )
+    fig.tight_layout()
+    if save_path is not None:
+        fig.savefig(str(save_path), dpi=150)
+        print(f"Saved sorting moves figure to {save_path}")
+    plt.show()
+
+
+def plot_hipars_moves(frame, occ_mat, moves, target_2d, calibration_dir, *, save_path=None):
+    """Visualize multi-step parallel HiPARS moves (including .5 channel paths) and post-plan occupancy."""
+    from hipars_plugin.params import simulate_hipars_moves
+    from quarc_observe.calibration import CalibrationBundle
+    from quarc_observe.calibration.visualization import plot_sorting_plan
+
+    bundle = CalibrationBundle.load(Path(calibration_dir))
+    target_arr = np.asarray(target_2d, dtype=np.int8)
+    n_rows, n_cols = target_arr.shape
+    occ_2d = np.asarray(occ_mat, dtype=np.int8).reshape(n_rows, n_cols)
+    occ_after_2d, paths_per_move = simulate_hipars_moves(occ_2d, moves)
+    target_indices = np.flatnonzero(target_arr.ravel())
+
+    rr, cc = np.meshgrid(np.arange(n_rows), np.arange(n_cols), indexing="ij")
+    design = np.column_stack([np.ones(n_rows * n_cols), rr.ravel(), cc.ravel()])
+    # bundle.atom_positions is (y_px, x_px)
+    coef_y, *_ = np.linalg.lstsq(design, bundle.atom_positions[:, 0], rcond=None)
+    coef_x, *_ = np.linalg.lstsq(design, bundle.atom_positions[:, 1], rcond=None)
+    to_xy = lambda r, c: (coef_x[0] + coef_x[1] * r + coef_x[2] * c, coef_y[0] + coef_y[1] * r + coef_y[2] * c)
+
+    fig, axs = plt.subplots(1, 2, figsize=(12, 6))
+    scratch_fig, scratch_axs = plt.subplots(1, 2)
+    try:
+        plot_sorting_plan(
+            frame,
+            bundle,
+            occ_2d.ravel(),
+            [],
+            target_indices=target_indices,
+            target_outline="sites",
+            target_label="HiPARS target",
+            axs=[axs[0], scratch_axs[0]],
+        )
+        plot_sorting_plan(
+            frame,
+            bundle,
+            occ_after_2d.ravel(),
+            [],
+            target_indices=target_indices,
+            target_outline="sites",
+            target_label="HiPARS target",
+            axs=[axs[1], scratch_axs[1]],
+        )
+    finally:
+        plt.close(scratch_fig)
+
+    n_submoves = sum(len(m) - 1 for m in moves)
+    axs[1].set_title(f"After HiPARS plan ({len(moves)} parallel moves, {n_submoves} submoves)")
+    cmap = plt.get_cmap("tab20")
+
+    def _draw_move_paths(ax, move_paths, color, label_text=None):
+        for path in move_paths:
+            if len(path) < 2 or path[0] == path[-1]:
+                continue
+            pts = [to_xy(r, c) for r, c in path]
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            if len(pts) > 2:
+                ax.plot(xs[:-1], ys[:-1], color=color, lw=1.2, alpha=0.9)
+            ax.annotate(
+                "",
+                xy=(xs[-1], ys[-1]),
+                xytext=(xs[-2], ys[-2]),
+                arrowprops=dict(arrowstyle="->", color=color, lw=1.3, shrinkA=0, shrinkB=0),
+            )
+            if label_text is not None:
+                mid = len(pts) // 2
+                mx = 0.5 * (xs[mid - 1] + xs[mid])
+                my = 0.5 * (ys[mid - 1] + ys[mid])
+                ax.text(
+                    mx,
+                    my,
+                    label_text,
+                    color="yellow",
+                    fontsize=6,
+                    ha="center",
+                    va="center",
+                    bbox=dict(boxstyle="round,pad=0.1", fc="black", ec="none", alpha=0.65),
+                )
+
+    for m_idx, move_paths in enumerate(paths_per_move, start=1):
+        _draw_move_paths(axs[0], move_paths, cmap((m_idx - 1) % 20), str(m_idx))
+
+    fig.tight_layout()
+    if save_path is not None:
+        save_path = Path(save_path)
+        fig.savefig(str(save_path), dpi=150)
+        print(f"Saved HiPARS sorting moves figure to {save_path}")
+
+        if len(moves) > 0:
+            ncols_grid = min(4, len(moves))
+            nrows_grid = (len(moves) + ncols_grid - 1) // ncols_grid
+            step_fig, step_axs = plt.subplots(
+                nrows_grid, ncols_grid, figsize=(4.0 * ncols_grid, 4.0 * nrows_grid), squeeze=False
+            )
+            cur_occ = occ_2d.copy()
+            dummy_fig, dummy_ax = plt.subplots(1, 1)
+            try:
+                for idx, (steps, move_paths) in enumerate(zip(moves, paths_per_move)):
+                    ax_m = step_axs[idx // ncols_grid, idx % ncols_grid]
+                    plot_sorting_plan(
+                        frame,
+                        bundle,
+                        cur_occ.ravel(),
+                        [],
+                        target_indices=target_indices,
+                        target_outline="sites",
+                        target_label="target",
+                        axs=[ax_m, dummy_ax],
+                    )
+                    legend = ax_m.get_legend()
+                    if legend is not None and idx > 0:
+                        legend.remove()
+                    _draw_move_paths(ax_m, move_paths, "cyan", None)
+                    ax_m.set_title(f"Move {idx + 1}: {len(move_paths)} atoms ({len(steps) - 1} submoves)", fontsize=9)
+                    cur_occ, _ = simulate_hipars_moves(cur_occ, [steps])
+                for idx in range(len(moves), nrows_grid * ncols_grid):
+                    step_axs[idx // ncols_grid, idx % ncols_grid].axis("off")
+            finally:
+                plt.close(dummy_fig)
+            step_fig.tight_layout()
+            steps_path = save_path.with_name(f"{save_path.stem}_steps{save_path.suffix}")
+            step_fig.savefig(str(steps_path), dpi=150)
+            plt.close(step_fig)
+            print(f"Saved per-move HiPARS breakdown to {steps_path}")
     plt.show()
 
 

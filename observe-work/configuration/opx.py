@@ -41,17 +41,22 @@ LOOPBACK_TRIGGER_DIGITAL_OUTPUT = 2
 LOOPBACK_TRIGGER_LENGTH = 16  # ns
 LOOPBACK_TRIGGER_ELEMENT = "loopback_trigger"
 
+CAMERA_TRIGGER_DIGITAL_OUTPUT = 8
+CAMERA_TRIGGER_LENGTH = 4000  # ns
+CAMERA_TRIGGER_ELEMENT = "camera_trigger"
+
 LF_SAMPLING_RATE = 1e9
 
 ######################
 # Detector / readout #
 ######################
 
+DETECTOR_CON = CONTROLLER
 DETECTOR_FEM_SLOT = LF_FEM_SLOT
 DETECTOR_INPUT_PORT = LF_FEM_DETECTOR_INPUT_PORT
 DETECTOR_OUTPUT_PORT = LF_FEM_X_OUTPUT_PORT
-DETECTOR_FEMS = [(CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)]
-DETECTOR_ANALOG_INPUTS = [(CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)]
+DETECTOR_FEMS = [(DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)]
+DETECTOR_ANALOG_INPUTS = [(DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)]
 
 ######################
 # Tweezer geometry   #
@@ -126,15 +131,14 @@ number_of_segments = chirp_pulse_length // segment_length
 # ADC spectrogram window: covers ramp-up + chirp + ramp-down on the detector timeline.
 readout_len = chirp_pulse_length + (rampup_length + rampdown_length) * 2
 
-
 def make_run_dir(label: str) -> Path:
-    """Create ``data_local/YYYYMMDD/HHMMSS_<label>/`` for one collection."""
+    """Create ``data/YYYYMMDD/HHMMSS_<label>/`` for one collection."""
     from datetime import datetime
 
     now = datetime.now()
     run_dir = (
         Path(__file__).resolve().parent.parent
-        / "data_local"
+        / "data"
         / now.strftime("%Y%m%d")
         / f"{now.strftime('%H%M%S')}_{label}"
     )
@@ -182,7 +186,10 @@ def _build_controller_config():
     _lf_output(lf_fem, LF_FEM_X_OUTPUT_PORT, shareable=True)
     _lf_output(lf_fem, LF_FEM_Y_OUTPUT_PORT)
     _lf_input(lf_fem, LF_FEM_DETECTOR_INPUT_PORT)
-    lf_fem["digital_outputs"] = {LOOPBACK_TRIGGER_DIGITAL_OUTPUT: {}}
+    lf_fem["digital_outputs"] = {
+        LOOPBACK_TRIGGER_DIGITAL_OUTPUT: {},
+        CAMERA_TRIGGER_DIGITAL_OUTPUT: {},
+    }
     return {"controllers": {con: {"type": "opx1000", "fems": fems} for con, fems in controllers.items()}}
 
 
@@ -231,26 +238,37 @@ for _i, _name in enumerate(y_tweezer_elements):
     _elements[_name] = _tweezer_element(_i, Y_FEMS, y_per_fem, y_tweezer_IFs, y_tweezer_elements[0])
 # Digital output only. Its own core so the marker plays while the detector waits.
 _elements[LOOPBACK_TRIGGER_ELEMENT] = {
-    "singleInput": {"port": (CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)},
-    "intermediate_frequency": 0,
     "digitalInputs": {
-        "trigger": {
+        "trig": {
             "port": (CONTROLLER, LF_FEM_SLOT, LOOPBACK_TRIGGER_DIGITAL_OUTPUT),
             "delay": 0,
             "buffer": 0,
         }
     },
-    "operations": {"pulse": LOOPBACK_TRIGGER_ELEMENT},
-    "core": "aux",
+    "operations": {LOOPBACK_TRIGGER_ELEMENT: LOOPBACK_TRIGGER_ELEMENT},
+    "core": y_tweezer_elements[0],
+}
+_elements[CAMERA_TRIGGER_ELEMENT] = {
+    # Needs an analog singleInput: a digital-only element on a shared core breaks QOP compile.
+    "singleInput": {"port": (DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)},
+    "intermediate_frequency": 0,
+    "digitalInputs": {
+        "trig": {
+            "port": (CONTROLLER, LF_FEM_SLOT, CAMERA_TRIGGER_DIGITAL_OUTPUT),
+            "delay": 0,
+            "buffer": 0,
+        }
+    },
+    "operations": {"trigger": CAMERA_TRIGGER_ELEMENT},
+    "core": y_tweezer_elements[0],
 }
 _elements["detector"] = {
-    "singleInput": {"port": (CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)},
+    "singleInput": {"port": (DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_OUTPUT_PORT)},
     "intermediate_frequency": 0,
     "operations": {"readout": "readout_zero_pulse"},
-    "outputs": {"out1": (CONTROLLER, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)},
+    "outputs": {"out1": (DETECTOR_CON, DETECTOR_FEM_SLOT, DETECTOR_INPUT_PORT)},
     "time_of_flight": 28,
     "smearing": 0,
-    "core": "aux",
 }
 
 # Use the larger of the two min amplitudes for waveform definitions.
@@ -282,6 +300,11 @@ config = controller_config | {
         LOOPBACK_TRIGGER_ELEMENT: {
             "operation": "control",
             "length": LOOPBACK_TRIGGER_LENGTH,
+            "digital_marker": LOOPBACK_TRIGGER_ELEMENT,
+        },
+        CAMERA_TRIGGER_ELEMENT: {
+            "operation": "control",
+            "length": CAMERA_TRIGGER_LENGTH,
             "waveforms": {"single": "zero_wf"},
             "digital_marker": "ON",
         },
@@ -310,6 +333,8 @@ config = controller_config | {
         },
     },
     "digital_waveforms": {
+        LOOPBACK_TRIGGER_ELEMENT: {"samples": [(1, 0)]},
+        # ADC traces are stored as zeros unless the measurement pulse names a marker.
         "ON": {"samples": [(1, 0)]},
     },
     "integration_weights": {

@@ -16,7 +16,7 @@ from qua_macros.array_sorting_macros import get_current_row_aod
 from configuration import (NUM_X_TWEEZERS, all_tweezer_elements, number_of_segments, segment_length,
                            x_tweezer_elements, x_tweezer_phases, y_tweezer_elements, y_tweezer_phases)
 
-from qua_macros.minimal_jerk import play_minimal_jerk_chirp
+from qua_macros.minimal_jerk_cqt import play_minimal_jerk_chirp
 from amplitude_calibration import load_xy_amp_calibration
 
 from qua_macros.long_wait import long_wait

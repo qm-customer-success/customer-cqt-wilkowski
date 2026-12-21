@@ -1,19 +1,18 @@
 # observe-work
 
-Host scripts for a tweezer-array experiment: camera capture and atom classification through [quarc-observe](classical/README.md), and row-by-row sorting on the OPX with frequency-dependent AOD amplitude compensation.
+Host scripts for a tweezer-array experiment: camera capture and atom classification through quarc-observe, and row-by-row sorting on the OPX with frequency-dependent AOD amplitude compensation.
 
-QUA programs live in `app/` and are built with `quarc`. The numbered scripts in this directory are the host side: they set `configuration/DATA_CONFIG.json`, deploy a module, and save plots under `data_local/`.
+QUA programs live in `app/` and are built with `quarc`. The numbered scripts in this directory are the host side: they set `configuration/DATA_CONFIG.json`, deploy a module, and save plots under `data/`.
 
 ## Setup
 
-Python 3.11–3.14. Dependencies are in `pyproject.toml`. `quarc` and `quarc-observe` are installed from the wheels in `../wheels`.
+Python 3.11–3.14. Dependencies are in `pyproject.toml`. `quarc-observe` is installed from the wheel in `../observe/wheels`. `quarc` comes from the Quantum Machines index.
 
 ```bash
 uv sync
-source init.sh
 ```
 
-`init.sh` expects `~/observe` to exist. It points `~/observe/work` at this directory, and points the local `classical/` and `tools/` entries at `~/observe/classical` and `~/observe/tools`.
+The Observe C++ handler ships inside the `quarc-observe` wheel. `quarc.toml` pulls it in with `configs = ["quarc_observe", "app"]`.
 
 `quarc build` writes generated code into `.quarc/build/`. Do not edit that tree. Implementations under `app/impl/` are written once and then left for you to change.
 
@@ -36,22 +35,22 @@ quarc target list
 | `qua_macros/` | Minimal-jerk chirps, row-sorting helpers, external trigger |
 | `shared.py` | Capture arguments, frame I/O, classifier calibration, plot helpers |
 | `readout_analysis.py` | Detector ADC traces, spectrograms, and the sorting figure |
-| `classical/` | C++ Observe handler. See [classical/README.md](classical/README.md) |
-| `data_local/` | Per-run figures and debug QUA. Not the calibration bundle |
+| `calibration_bundle/` | Classifier bundle and calibration frames (`synthetic_*/`, `01b_*/`). Copied to the Observe host on every deploy |
+| `data/` | Per-run figures and debug QUA, one folder per run |
 
 ## Script order
 
-Camera scripts take an optional camera name, `mock` (default) or `teledyne`, plus `--opc` and `--opx`. Figures and frames for a run go to `data_local/YYYYMMDD/HHMMSS_<script>/`. Classifier calibration frames and the bundle stay under `classical/data`, and `DATA_CONFIG.json` records them as `classical/data/...` paths relative to this directory.
+Camera scripts take an optional camera name, `mock` (default) or `teledyne`, plus `--opc` and `--opx`. Figures and frames for a run go to `data/YYYYMMDD/HHMMSS_<script>/`. The bundle and its calibration frames live in `calibration_bundle/`, and `DATA_CONFIG.json` records them as paths relative to this directory.
 
-1. `00c_setup_data_config.py` writes the grid, target occupation, and column/row intermediate frequencies into `configuration/DATA_CONFIG.json`.
-2. `00a_generate_synthetic_frame.py` builds a fake fluorescence image when no camera frames are available. `01a_capture_camera_frame.py` grabs real frames.
-3. `00b_calibrate_atom_classifier.py` fits the classifier on frames already on disk. `01b_calibrate_atom_classifier_capture_camera_frame.py` captures, then fits. Both record `calibration_bundle_dir` in `DATA_CONFIG.json`.
+1. `00a_setup_data_config.py` writes the grid, target occupation, and column/row intermediate frequencies into `configuration/DATA_CONFIG.json`.
+2. `00b_generate_synthetic_frame.py` builds fake fluorescence images matching that grid when no camera frames are available. `01a_capture_camera_frame.py` grabs real frames.
+3. `00c_calibrate_atom_classifier.py` fits the classifier on frames already on disk. `01b_calibrate_atom_classifier_capture_camera_frame.py` captures, then fits. Both record `calibration_bundle_dir` in `DATA_CONFIG.json`.
 4. `01c_classify_capture_camera_frame.py` captures one or more frames and classifies them with that bundle.
 5. `02a_occupation_transfer.py` runs `ReadoutExperiment`: a camera frame, the QUA readout, then another frame.
 6. `03a_end_to_end_sorting.py` runs `SortingExperiment`: a frame, row-by-row left compression with minimal-jerk chirps, then a second frame. Loopback readout is on by default. `--trigger_mode` is `0` (start immediately), `1` (wait for an external trigger), or `2` (pulse the digital output wired to that trigger).
 
 ```bash
-uv run python 00c_setup_data_config.py
+uv run python 00a_setup_data_config.py
 uv run python 01a_capture_camera_frame.py teledyne --opc opc
 uv run python 03a_end_to_end_sorting.py --opx opx --opc opc
 ```

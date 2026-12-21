@@ -26,7 +26,7 @@ import numpy as np
 import yaml
 from scipy.optimize import OptimizeWarning
 from aod_slm_transfer_test import COLS, ROW, fit_peak
-from configuration import DATA_CONFIG_PATH, JSONConfig
+from configuration import DATA_CONFIG_PATH, Config
 
 warnings.filterwarnings("ignore", category=OptimizeWarning)   # sparse per-site maps: the centre is all we use
 HERE = Path(__file__).resolve().parent
@@ -105,7 +105,7 @@ def main() -> None:
     check_artiq_yaml()
     backup = None   # made only before the first change, so an already aligned AOD leaves no files behind
     for round_no in range(1, MAX_ROUNDS + 1):
-        cfg = JSONConfig(DATA_CONFIG_PATH)
+        cfg = Config(DATA_CONFIG_PATH)
         n_rows, n_cols = len(cfg["tweezer_row_location"]), len(cfg["tweezer_column_location"])
         L = P = None   # loaded / picked counts [row, col, scan point]
         for row in SCAN_ROWS:
@@ -171,7 +171,7 @@ def main() -> None:
                 f"{DATA_CONFIG_PATH.stem}_before_slm_alignment_{time.strftime('%Y%m%d_%H%M%S')}.json")
             shutil.copy2(DATA_CONFIG_PATH, backup)   # the original grid, to go back to by hand
             print(f"Original grid saved to {backup}")
-        cfg = JSONConfig(DATA_CONFIG_PATH)   # re-read: the scans write this file too (frame size)
+        cfg = Config(DATA_CONFIG_PATH)   # re-read: the scans write this file too (frame size)
         cfg["tweezer_column_location"] = [int(f + e * 1e3) for f, e in
                                           zip(cfg["tweezer_column_location"], np.clip(col_err, -MAX_STEP_KHZ, MAX_STEP_KHZ))]
         cfg["tweezer_row_location"] = [int(f + e * 1e3) for f, e in
