@@ -1,10 +1,24 @@
 """Module contract `SortingExperiment` (qua) — the Python IDL (no implementation)."""
 
+from dataclasses import dataclass
+
 import quarc
 from quarc_observe import Observe
 
 
-@quarc.ModuleSpec(language="qua")
+@dataclass(frozen=True)
+class SortingExperimentConfig:
+    # Python-time branches: they include or omit the corresponding QUA.
+    check_readout_with_loopback: bool = True
+    # 0: start immediately. 1: block on Ext Trig. 2: pulse the digital output cabled to Ext Trig.
+    trigger_mode: int = 0
+    # "none": ConditionalLoadConfig (QUA computes row compression).
+    # "row_local": RowLocalPlannerConfig (row-grouped (src, dst) move pairs).
+    # "sorting": SortingPlannerConfig (sequential 2D (src, dst) move pairs).
+    planner_mode: str = "none"
+
+
+@quarc.ModuleSpec(language="qua", config_class=SortingExperimentConfig)
 class SortingExperiment:
     """SortingExperiment — a qua module.
 

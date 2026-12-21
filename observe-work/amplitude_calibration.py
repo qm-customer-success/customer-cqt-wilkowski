@@ -270,8 +270,16 @@ def _mode_diff_cc(timestamps: np.ndarray) -> int | None:
     return int(values[np.argmax(counts)])
 
 
-def _plot_timestamp_dt_histograms(timestamps_by_axis: dict[str, dict[str, np.ndarray]]) -> None:
-    """Histogram of ``np.diff(t)`` for the reference stream on each axis."""
+def _plot_timestamp_dt_histograms(
+    timestamps_by_axis: dict[str, dict[str, np.ndarray]],
+    segment_length_ns: int,
+    save_path: Path | None = None,
+) -> None:
+    """Histogram of ``np.diff(t)`` for the reference stream on each axis.
+
+    Total time per axis is the span from first to last timestamp (cc, 4 ns each)
+    plus one segment, excluding pre-RPC idle time on the FPGA clock.
+    """
     all_dt = []
     for axis in ("x", "y"):
         streams = timestamps_by_axis[axis]
@@ -308,13 +316,20 @@ def _plot_timestamp_dt_histograms(timestamps_by_axis: dict[str, dict[str, np.nda
         mode_dt = _mode_diff_cc(reference)
         if mode_dt is not None:
             ax.axvline(mode_dt, ls="--", color="r", lw=1.5, label=f"segment = {mode_dt} cc = {mode_dt * 4} ns")
-        ax.set_title(f"{axis.upper()} axis: {reference_name}")
+        total_ms = int(round(((int(reference.max()) - int(reference.min())) * 4 + int(segment_length_ns)) / 1e6))
+        print(f"{axis.upper()} axis total time ({reference_name}): {total_ms} ms")
+        ax.set_title(f"{axis.upper()} axis: {reference_name}, total = {total_ms} ms")
         ax.set_ylabel("Count")
         ax.grid(axis="y", alpha=0.25)
         ax.legend(fontsize=9)
     axs[-1].set_xlabel(r"$\Delta t$ [cc]")
     fig.suptitle("Segment Latency Check")
-    plt.show()
+    if save_path is not None:
+        fig.savefig(str(save_path), dpi=150)
+        print(f"Saved segment latency check to {save_path}")
+        plt.close(fig)
+    else:
+        plt.show()
 
 
 def _element_axis(element: str) -> str | None:
@@ -335,6 +350,7 @@ def check_tweezer_computation_latency(
     directory: Path | None = None,
     file_name: str | None = None,
     streams: Mapping | None = None,
+    save_path: Path | None = None,
 ) -> bool:
     """Verify per-tweezer chirp timing and update each axis's per-script latency.
 
@@ -450,7 +466,7 @@ def check_tweezer_computation_latency(
             f"delta={delta}, corrected={corrected_latency}{RESET}"
         )
 
-    _plot_timestamp_dt_histograms(timestamps_by_axis)
+    _plot_timestamp_dt_histograms(timestamps_by_axis, segment_length_ns, save_path=save_path)
 
     if not corrected_by_axis and not mismatches:
         print("No tweezer timestamp streams -- skipping computation_latency_cc check")

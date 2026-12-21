@@ -27,37 +27,26 @@ from qm.qua import (
     assign,
     declare,
     declare_stream,
+    else_,
     for_,
     frame_rotation_2pi,
     if_,
     measure,
+    play,
     save,
     stream_processing,
     while_,
 )
 from qm_runtime.qua.debug import INFO, qm_debug
+
 from qua_macros.long_wait import long_wait
-from quarc_observe.packets import MAX_CHUNK_ACTIONS
 
 
 class SortingExperiment(SortingExperimentBase):
-    # Set from ``03a_end_to_end_sorting.py`` (parsed out of DataConfig) before the QUA program
-    # is built. The target is the occupation to sort into; the tweezer locations are the column
-    # and row intermediate frequencies of that same grid.
-    ATOM_TARGET_LOCATION = None
-    TWEEZER_COLUMN_LOCATION = None
-    TWEEZER_ROW_LOCATION = None
-
-    # Overridden from ``03a_end_to_end_sorting.py`` before the QUA program is built.
-    # Both are Python-time branches: they include or omit the corresponding QUA.
-    CHECK_READOUT_WITH_LOOPBACK = True
-    # 0: start immediately. 1: block on Ext Trig 2. 2: loopback trigger, then wait.
-    TRIGGER_MODE = 0
-
     # Observe keeps only the latest frame, so frame 0's pixels must be fully pulled off
-    # the host's gRPC connection before frame 1 overwrites the slot. Same margin as
-    # `ReadoutExperiment.FRAME_GAP_CYCLES`, measured on hardware for a remote pixel pull.
-    FRAME_GAP_CYCLES = 10_000_000_000  # ~40 s total — margin over the ~10 s observed pixel-pull time
+    # the host's gRPC connection before frame 1 overwrites the slot. Remote pixel pulls
+    # over gRPC have been observed up to ~40 s under load.
+    FRAME_GAP_CYCLES = 12_500_000_000  # ~50 s total — margin over ~40 s remote pixel-pull time
 
     def config(self) -> dict[str, Any]:
         from configuration import config as qua_config
@@ -66,22 +55,16 @@ class SortingExperiment(SortingExperimentBase):
 
     @classmethod
     def build_sort_plan(cls) -> SimpleNamespace:
-        """Python-only (no QUA): target occupation and tweezer frequencies the QUA program is
-        built from. The initial occupation comes from the camera capture inside `run`."""
-        from configuration import NUM_X_TWEEZERS
-
-        if cls.ATOM_TARGET_LOCATION is None or cls.TWEEZER_COLUMN_LOCATION is None or cls.TWEEZER_ROW_LOCATION is None:
-            raise RuntimeError(
-                "Set ATOM_TARGET_LOCATION, TWEEZER_COLUMN_LOCATION, and TWEEZER_ROW_LOCATION "
-                "from DataConfig before building the program"
-            )
+        """Python-only (no QUA): target occupation and tweezer frequencies (from `DataConfig`) the
+        QUA program is built from. The initial occupation comes from the camera capture inside `run`."""
+        from configuration import NUM_X_TWEEZERS, DataConfig
 
         total_number_of_tweezers = NUM_X_TWEEZERS
         assert total_number_of_tweezers >= 1
 
-        atom_target_list = [[int(value) for value in row] for row in cls.ATOM_TARGET_LOCATION]
-        column_IFs = [int(value) for value in cls.TWEEZER_COLUMN_LOCATION]
-        row_IFs = [int(value) for value in cls.TWEEZER_ROW_LOCATION]
+        atom_target_list = [[int(value) for value in row] for row in DataConfig["atom_target_location"]]
+        column_IFs = [int(value) for value in DataConfig["tweezer_column_location"]]
+        row_IFs = [int(value) for value in DataConfig["tweezer_row_location"]]
         nb_of_rows = len(atom_target_list)
         nb_of_cols = len(atom_target_list[0]) if nb_of_rows else 0
         if nb_of_rows == 0 or nb_of_cols == 0:
@@ -127,24 +110,64 @@ class SortingExperiment(SortingExperimentBase):
         self.plan = self.build_sort_plan()
         self.x_amp_calibration, self.y_amp_calibration = self.load_amp_calibration()
 
+        mode = self.module_config.planner_mode
+        if mode not in ("none", "row_local", "sorting"):
+            raise ValueError(f"unknown planner_mode: {mode!r}")
+
         self.raw_adc = declare_stream(adc_trace=True)
-        self.current_row = declare(int)
-        self.atom_target_full_qua = declare(int, value=self.plan.atom_target_1d)
-        self.target_frequencies_full_qua = declare(int, value=self.plan.target_frequencies_1d)
         self.row_frequencies_qua = declare(int, value=self.plan.row_IFs)
         self.column_frequencies_qua = declare(int, value=self.plan.column_IFs)
-        # Occupied until the capture marks empty sites, matching ReadoutExperiment.
-        self.atom_location_full_qua = declare(int, value=[1] * self.plan.array_len)
-        self.atom_location_stream = declare_stream()
 
         self.frame_queue_count = declare(int)
         self.remaining = declare(int)
         self.pulled = declare(int)
         self.site_index = declare(int)
 
+        if mode == "none":
+            self.current_row = declare(int)
+            self.atom_target_full_qua = declare(int, value=self.plan.atom_target_1d)
+            self.target_frequencies_full_qua = declare(int, value=self.plan.target_frequencies_1d)
+            # Occupied until the capture marks empty sites, matching ReadoutExperiment.
+            self.atom_location_full_qua = declare(int, value=[1] * self.plan.array_len)
+            self.atom_location_stream = declare_stream()
+            self.atom_index = declare(int)
+        else:
+            # 2x array_len leaves headroom for LSAP cycle-parking moves.
+            self.max_moves = self.plan.array_len * 2
+            nb_cols = self.plan.nb_of_cols
+            self.site_row_qua = declare(int, value=[s // nb_cols for s in range(self.plan.array_len)])
+            self.site_x_freq_qua = declare(
+                int, value=[self.plan.column_IFs[s % nb_cols] for s in range(self.plan.array_len)]
+            )
+            self.site_y_freq_qua = declare(
+                int, value=[self.plan.row_IFs[s // nb_cols] for s in range(self.plan.array_len)]
+            )
+            self.move_src_qua = declare(int, value=[0] * self.max_moves)
+            self.move_dst_qua = declare(int, value=[0] * self.max_moves)
+            self.num_moves = declare(int)
+            self.src_site = declare(int)
+            self.dst_site = declare(int)
+            self.moves_stream = declare_stream()
+            if mode == "row_local":
+                self.current_row = declare(int)
+                self.move_cursor = declare(int)
+                self.row_move_count = declare(int)
+                self.row_active = declare(bool)
+                self.row_freqs_qua = declare(int, size=self.plan.total_number_of_tweezers)
+                self.row_detunings_qua = declare(int, size=self.plan.total_number_of_tweezers)
+            else:
+                self.move_idx = declare(int)
+                self.x_freq = declare(int)
+                self.x_det = declare(int)
+                self.y_freq = declare(int)
+                self.y_det = declare(int)
+
     def capture_frame(self) -> None:
         """Trigger one Observe camera capture and block until it is queued."""
+        from configuration import CAMERA_TRIGGER_ELEMENT
+
         self.observe.arm()
+        play("trigger", CAMERA_TRIGGER_ELEMENT)
         handle = self.observe.start_readout()
         assign(self.frame_queue_count, handle.result())
         qm_debug(INFO, "frame captured, queued=", self.frame_queue_count)
@@ -158,16 +181,33 @@ class SortingExperiment(SortingExperimentBase):
         with while_(self.remaining > 0):
             chunk = self.observe.pull_next_actions(self.remaining)
             assign(self.pulled, chunk["num_actions"])
-            # Unroll with a Python index. chunk["actions"][qua_var] aborts the process.
-            for index in range(MAX_CHUNK_ACTIONS):
-                with if_(self.pulled > index):
-                    atom_index = chunk["actions"][index]
-                    assign(self.atom_location_full_qua[atom_index], 0)
-                    qm_debug(INFO, "empty atom index=", atom_index)
+            with for_(self.site_index, 0, self.site_index < self.pulled, self.site_index + 1):
+                assign(self.atom_index, chunk["actions"][self.site_index])
+                assign(self.atom_location_full_qua[self.atom_index], 0)
+                qm_debug(INFO, "empty atom index=", self.atom_index)
             assign(self.remaining, self.remaining - self.pulled)
 
         with for_(self.site_index, 0, self.site_index < self.plan.array_len, self.site_index + 1):
             save(self.atom_location_full_qua[self.site_index], self.atom_location_stream)
+
+    def populate_moves(self) -> None:
+        """Pull (source, target) site-index pairs from Observe and stream them."""
+        assign(self.num_moves, 0)
+        assign(self.remaining, self.observe.available_actions())
+        with while_(self.remaining > 0):
+            chunk = self.observe.pull_next_actions(self.remaining)
+            assign(self.pulled, chunk["num_actions"])
+            with for_(self.site_index, 0, self.site_index + 1 < self.pulled, self.site_index + 2):
+                with if_(self.num_moves < self.max_moves):
+                    assign(self.src_site, chunk["actions"][self.site_index])
+                    assign(self.dst_site, chunk["actions"][self.site_index + 1])
+                    assign(self.move_src_qua[self.num_moves], self.src_site)
+                    assign(self.move_dst_qua[self.num_moves], self.dst_site)
+                    save(self.src_site, self.moves_stream)
+                    save(self.dst_site, self.moves_stream)
+                    assign(self.num_moves, self.num_moves + 1)
+            assign(self.remaining, self.remaining - self.pulled)
+        qm_debug(INFO, "moves pulled=", self.num_moves)
 
     def discard_actions(self) -> None:
         """Drain the plan so the next arm() does not fail on a non-empty queue."""
@@ -192,71 +232,136 @@ class SortingExperiment(SortingExperimentBase):
         from qua_macros.triggers import wait_for_external_trigger
 
         plan = self.plan
+        mode = self.module_config.planner_mode
 
         # 0: start immediately. 1: block on Ext Trig 2. 2: loopback trigger, then wait.
-        wait_for_external_trigger(self.TRIGGER_MODE)
+        wait_for_external_trigger(self.module_config.trigger_mode)
 
-        # Frame 0 (before sorting): the classification is the occupation the sort moves.
+        # Frame 0 (before sorting): Observe supplies either empty sites or (src, dst) moves.
         self.capture_frame()
-        self.populate_atom_locations()
+        if mode == "none":
+            self.populate_atom_locations()
+        else:
+            self.populate_moves()
 
-        for index, element in enumerate(x_tweezer_elements):
-            frame_rotation_2pi(float(x_tweezer_phases[index]), element)
-        for index, element in enumerate(y_tweezer_elements):
-            frame_rotation_2pi(float(y_tweezer_phases[index]), element)
+        if mode == "sorting":
+            frame_rotation_2pi(float(x_tweezer_phases[0]), x_tweezer_elements[0])
+            frame_rotation_2pi(float(y_tweezer_phases[0]), y_tweezer_elements[0])
+            with for_(self.move_idx, 0, self.move_idx < self.num_moves, self.move_idx + 1):
+                assign(self.src_site, self.move_src_qua[self.move_idx])
+                assign(self.dst_site, self.move_dst_qua[self.move_idx])
+                assign(self.x_freq, self.site_x_freq_qua[self.src_site])
+                assign(self.x_det, self.site_x_freq_qua[self.dst_site] - self.x_freq)
+                assign(self.y_freq, self.site_y_freq_qua[self.src_site])
+                assign(self.y_det, self.site_y_freq_qua[self.dst_site] - self.y_freq)
+                align()
 
-        with for_(self.current_row, 0, self.current_row < plan.nb_of_rows, self.current_row + 1):
-            atom_location_qua, atom_target_qua, target_frequencies_qua = get_current_row(
-                self.current_row,
-                plan.nb_of_cols,
-                self.atom_location_full_qua,
-                self.atom_target_full_qua,
-                self.target_frequencies_full_qua,
-            )
-            number_of_tweezers = find_number_of_tweezers(
-                atom_location_qua, atom_target_qua, plan.total_number_of_tweezers
-            )
-            frequencies_qua, detunings_qua = assign_tweezers_to_atoms(
-                number_of_tweezers,
-                plan.total_number_of_tweezers,
-                atom_location_qua,
-                self.column_frequencies_qua,
-                target_frequencies_qua,
-                plan.nb_of_cols,
-            )
+                play_minimal_jerk_chirp(
+                    x_tweezer_elements[0],
+                    self.x_freq,
+                    self.x_det,
+                    segment_length,
+                    number_of_segments,
+                    amp_calibration=self.x_amp_calibration,
+                )
+                play_minimal_jerk_chirp(
+                    y_tweezer_elements[0],
+                    self.y_freq,
+                    self.y_det,
+                    segment_length,
+                    number_of_segments,
+                    amp_calibration=self.y_amp_calibration,
+                )
 
-            # force to wait until the calculation is completed
-            align()
-
+                if self.module_config.check_readout_with_loopback:
+                    measure("readout", "detector", adc_stream=self.raw_adc)
+                align(x_tweezer_elements[0], y_tweezer_elements[0], "detector")
+        else:
             for index, element in enumerate(x_tweezer_elements):
-                with if_(number_of_tweezers > index):
-                    play_minimal_jerk_chirp(
-                        element,
-                        frequencies_qua[index],
-                        detunings_qua[index],
-                        segment_length,
-                        number_of_segments,
-                        amp_calibration=self.x_amp_calibration,
-                    )
+                frame_rotation_2pi(float(x_tweezer_phases[index]), element)
+            for index, element in enumerate(y_tweezer_elements):
+                frame_rotation_2pi(float(y_tweezer_phases[index]), element)
 
-                    # play the y-tweezer along if there is any x-tweezer assigned
-                    if index == 0:
+            if mode == "row_local":
+                assign(self.move_cursor, 0)
+
+            with for_(self.current_row, 0, self.current_row < plan.nb_of_rows, self.current_row + 1):
+                if mode == "none":
+                    atom_location_qua, atom_target_qua, target_frequencies_qua = get_current_row(
+                        self.current_row,
+                        plan.nb_of_cols,
+                        self.atom_location_full_qua,
+                        self.atom_target_full_qua,
+                        self.target_frequencies_full_qua,
+                    )
+                    number_of_tweezers = find_number_of_tweezers(
+                        atom_location_qua, atom_target_qua, plan.total_number_of_tweezers
+                    )
+                    frequencies_qua, detunings_qua = assign_tweezers_to_atoms(
+                        number_of_tweezers,
+                        plan.total_number_of_tweezers,
+                        atom_location_qua,
+                        self.column_frequencies_qua,
+                        target_frequencies_qua,
+                        plan.nb_of_cols,
+                    )
+                else:
+                    assign(self.row_move_count, 0)
+                    assign(self.row_active, self.move_cursor < self.num_moves)
+                    with while_(self.row_active):
+                        assign(self.src_site, self.move_src_qua[self.move_cursor])
+                        with if_(self.site_row_qua[self.src_site] == self.current_row):
+                            with if_(self.row_move_count < plan.total_number_of_tweezers):
+                                assign(self.dst_site, self.move_dst_qua[self.move_cursor])
+                                assign(self.row_freqs_qua[self.row_move_count], self.site_x_freq_qua[self.src_site])
+                                assign(
+                                    self.row_detunings_qua[self.row_move_count],
+                                    self.site_x_freq_qua[self.dst_site] - self.site_x_freq_qua[self.src_site],
+                                )
+                                assign(self.row_move_count, self.row_move_count + 1)
+                            assign(self.move_cursor, self.move_cursor + 1)
+                            assign(self.row_active, self.move_cursor < self.num_moves)
+                        with else_():
+                            assign(self.row_active, False)
+                    number_of_tweezers = self.row_move_count
+                    frequencies_qua = self.row_freqs_qua
+                    detunings_qua = self.row_detunings_qua
+
+                # force to wait until the calculation is completed
+                align()
+
+                for index, element in enumerate(x_tweezer_elements):
+                    with if_(number_of_tweezers > index):
                         play_minimal_jerk_chirp(
-                            y_tweezer_elements[0],
-                            self.row_frequencies_qua[self.current_row],
-                            0,
+                            element,
+                            frequencies_qua[index],
+                            detunings_qua[index],
                             segment_length,
                             number_of_segments,
-                            amp_calibration=self.y_amp_calibration,
+                            amp_calibration=self.x_amp_calibration,
                         )
 
-            if self.CHECK_READOUT_WITH_LOOPBACK:
-                measure("readout", "detector", adc_stream=self.raw_adc)
-            align(*all_tweezer_elements, "detector")
+                        # play the y-tweezer along if there is any x-tweezer assigned
+                        if index == 0:
+                            play_minimal_jerk_chirp(
+                                y_tweezer_elements[0],
+                                self.row_frequencies_qua[self.current_row],
+                                0,
+                                segment_length,
+                                number_of_segments,
+                                amp_calibration=self.y_amp_calibration,
+                            )
+
+                if self.module_config.check_readout_with_loopback:
+                    measure("readout", "detector", adc_stream=self.raw_adc)
+                align(*all_tweezer_elements, "detector")
 
         with stream_processing():
-            self.atom_location_stream.save_all("atom_location")
-            if self.CHECK_READOUT_WITH_LOOPBACK:
+            if mode == "none":
+                self.atom_location_stream.save_all("atom_location")
+            else:
+                self.moves_stream.save_all("moves")
+            if self.module_config.check_readout_with_loopback:
                 if DETECTOR_INPUT_PORT == 1:
                     self.raw_adc.input1().save_all("raw_data")
                 else:

@@ -10,7 +10,6 @@ from shared import (
     DataConfig,
     calibrate_atom_classifier,
     capture_frames,
-    default_output_dir,
     parse_capture_args,
     plot_frames,
     save_frames,
@@ -24,11 +23,11 @@ TRAIN_FRAC = 0.7
 RNG_SEED = 42
 REFERENCE_FRAME_IDX = 0
 USE_CROPPED_REFERENCE = False
-CAL_OUTPUT_DIR = Path("classical/data/calibration_bundle")
-OUTPUT_DIR = default_output_dir(__file__)
+OUTPUT_DIR = Path("calibration_bundle")
 
-# Calibration frames stay under classical/data with the bundle.
-args = parse_capture_args(__doc__, CURRENT_DIR / "classical/data" / Path(__file__).stem)
+
+# Calibration frames go inside the bundle, so every deploy ships them.
+args = parse_capture_args(__doc__, CURRENT_DIR / "calibration_bundle" / Path(__file__).stem)
 frames = capture_frames(
     camera=args.camera,
     target=args.opc,
@@ -47,12 +46,11 @@ calibrate_atom_classifier(
     rng_seed=RNG_SEED,
     reference_frame_idx=REFERENCE_FRAME_IDX,
     use_cropped_reference=USE_CROPPED_REFERENCE,
-    cal_output_dir=CAL_OUTPUT_DIR,
     output_dir=OUTPUT_DIR,
 )
 
 if input("Accept calibration bundle? (y/n)").lower() == "y":
-    DataConfig["calibration_bundle_dir"] = str(CAL_OUTPUT_DIR)
+    DataConfig["calibration_bundle_dir"] = str(OUTPUT_DIR)
     DataConfig["calibration_frames_dir"] = os.path.relpath(args.output_dir, CURRENT_DIR)
     DataConfig.save()
     print("Accepted")

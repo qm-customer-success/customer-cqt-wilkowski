@@ -22,34 +22,39 @@ from typing import Any
 
 import quarc
 from generated.qua.modules.readout_experiment import ReadoutExperiment as ReadoutExperimentBase
-from qm.qua import assign, declare, declare_stream, for_, if_, save, stream_processing, while_
+from qm.qua import assign, declare, declare_stream, for_, play, save, stream_processing, while_
 from qm_runtime.qua.debug import INFO, qm_debug
+
 from qua_macros.long_wait import long_wait
-from quarc_observe.packets import MAX_CHUNK_ACTIONS
 
 
 class ReadoutExperiment(ReadoutExperimentBase):
-    FULL_ARRAY_LEN = 1
     # Observe keeps only the latest frame, so frame 0's pixels must be fully pulled off
     # the host's gRPC connection before frame 1 overwrites the slot — pulling a frame
     # remotely (not shm-local) measured ~30 s on hardware, so the gap needs margin over that.
-    FRAME_GAP_CYCLES = 10_000_000_000  # ~40 s total — margin over the ~10 s observed pixel-pull time
+    FRAME_GAP_CYCLES = 5_000_000_000  # ~20 s total — margin over the ~10 s observed pixel-pull time
 
     def config(self) -> dict[str, Any]:
-        return quarc.auto_config()
+        from configuration import config as qua_config
+
+        return qua_config
 
     def declarations(self) -> None:
         """Declare QUA variables shared across macros — runs once, before the dispatch loop."""
-        self.atom_location_full_qua = declare(int, value=[1] * self.FULL_ARRAY_LEN)
+        self.atom_location_full_qua = declare(int, value=[1] * self.module_config.full_array_len)
         self.num_actions = declare(int)
         self.remaining = declare(int)
         self.pulled = declare(int)
         self.i = declare(int)
+        self.atom_index = declare(int)
         self.atom_location_stream = declare_stream()
 
     def capture_frame(self) -> None:
         """Trigger one Observe camera capture and block until it is queued."""
+        from configuration import CAMERA_TRIGGER_ELEMENT
+
         self.observe.arm()
+        play("trigger", CAMERA_TRIGGER_ELEMENT)
         h = self.observe.start_readout()
         assign(self.num_actions, h.result())
         qm_debug(INFO, "frame captured, queued=", self.num_actions)
@@ -63,16 +68,13 @@ class ReadoutExperiment(ReadoutExperimentBase):
         with while_(self.remaining > 0):
             chunk = self.observe.pull_next_actions(self.remaining)
             assign(self.pulled, chunk["num_actions"])
-            # Unroll with a Python index. chunk["actions"][qua_var] is built here,
-            # inside quarc.run, and aborts the process.
-            for i in range(MAX_CHUNK_ACTIONS):
-                with if_(self.pulled > i):
-                    atom_index = chunk["actions"][i]
-                    assign(self.atom_location_full_qua[atom_index], 0)
-                    qm_debug(INFO, "empty atom index=", atom_index)
+            with for_(self.i, 0, self.i < self.pulled, self.i + 1):
+                assign(self.atom_index, chunk["actions"][self.i])
+                assign(self.atom_location_full_qua[self.atom_index], 0)
+                qm_debug(INFO, "empty atom index=", self.atom_index)
             assign(self.remaining, self.remaining - self.pulled)
 
-        with for_(self.i, 0, self.i < self.FULL_ARRAY_LEN, self.i + 1):
+        with for_(self.i, 0, self.i < self.module_config.full_array_len, self.i + 1):
             save(self.atom_location_full_qua[self.i], self.atom_location_stream)
 
         with stream_processing():

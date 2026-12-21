@@ -7,7 +7,7 @@ collapses ``y_tweezer_IFs`` to a single tone. The 2D map is their separable prod
 the combined X/Y compensation multiplier.
 
 Coefficients are read from ``configuration/``. The figure is written under
-``data_local/YYYYMMDD/HHMMSS_xy_amplitude_validation/``.
+``data/YYYYMMDD/HHMMSS_xy_amplitude_validation/``.
 
 Run with::
 
@@ -17,7 +17,7 @@ Run with::
 import matplotlib.pyplot as plt
 import numpy as np
 from amplitude_calibration import amp_at_frequency_py, calibration_csv_paths, load_calibration_coefs
-from configuration import DataConfig, x_tweezer_IFs
+from configuration import x_tweezer_IFs
 from shared import default_output_dir
 
 AMPLITUDE_LIMIT = 2.0
@@ -137,14 +137,6 @@ def _print_result(result: dict) -> None:
 
 
 def main() -> None:
-    if "tweezer_column_location" in DataConfig:
-        x_tweezer_IFs = DataConfig["tweezer_column_location"]
-    else:
-        x_tweezer_IFs = x_tweezer_IFs
-    if "tweezer_row_location" in DataConfig:
-        y_tweezer_IFs = DataConfig["tweezer_row_location"]
-    else:
-        y_tweezer_IFs = y_tweezer_IFs
     x_result = evaluate_axis("x", x_tweezer_IFs)
     # One Y tweezer collapses y_tweezer_IFs to a single tone, so the Y polynomial
     # is checked across the same IF span as X.

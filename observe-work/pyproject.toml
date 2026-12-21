@@ -8,28 +8,18 @@ dependencies = [
     "qm-qua>=1.4.1",
     "qualang-tools>=0.22.0",
     "tqdm>=4.70.0",
-    "quarc==2.0.0a25",
-    "pillow>=10.0.0",
-    "sipyco",
-    "dotenv",
-    # `quarc build` emits stubs stamped grpcio>=1.85.0rc1. The resolver otherwise
-    # stops at the latest stable, 1.84.0, and the generated server refuses to start.
-    "grpcio>=1.85.0rc1",
-    "grpcio-tools>=1.85.0rc1",
 ]
 
 [tool.uv]
 prerelease = "allow"
 
-# [[tool.uv.index]]
-# name = "quarc-pypi"
-# url = "https://@dl.cloudsmith.io/basic/qm-za7h/quarc/python/simple/"
-# explicit = true
+[[tool.uv.index]]
+name = "quarc-pypi"
+url = "https://repo.quantum-machines.co/basic/quarc/python/simple/"
 
 [tool.uv.sources]
-quarc-observe = { path = "../wheels/quarc_observe-2.0.0a5-cp314-cp314-linux_x86_64.whl" }
-quarc = { path = "../wheels/quarc-2.0.0rc5-cp314-cp314-linux_x86_64.whl" }
-sipyco = { git = "https://github.com/m-labs/sipyco" }
+quarc-observe = { path = "../observe/wheels/quarc_observe-2.2.0.dev1-cp314-cp314-manylinux_2_39_x86_64.whl" }
+quarc = { index = "quarc-pypi" }
 
 # `quarc build` writes the generated base classes an impl/ subclasses to a hidden dir,
 # so `generated.*` has to be on the type-checker's search path for `self` to be typed.

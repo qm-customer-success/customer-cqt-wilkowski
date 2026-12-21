@@ -1,10 +1,12 @@
+import os
 import sys
-from collections.abc import Collection
 from pathlib import Path
+from typing import Collection
 
 import matplotlib.pyplot as plt
 import numpy as np
 import quarc
+
 from configuration import DataConfig, TeledyneConfig
 
 CURRENT_DIR = Path(__file__).parent
@@ -70,341 +72,6 @@ def select_grid(all_positions, image_center, a_row, a_col, *, n_rows, n_cols):
     return np.rint(np.vstack(chosen)).astype(np.int32)
 
 
-def _signal_weight_map(patches):
-    """A per-pixel weight map, pooled over every atom and shot, that lights up wherever
-    the atom PSF actually lands in the patch — built with no labels and no assumed PSF
-    shape, which matters whenever ``patch_size`` is set to the full lattice spacing (as
-    ``calibrate_atom_classifier`` does) rather than cropped tightly to the PSF: most of a
-    14x14 patch can be pure background, and *averaging over the whole patch* then adds
-    ~190 noise-only pixels into the statistic for every ~6 that actually carry signal,
-    smearing the dark/bright histogram into a near-continuum instead of two clusters.
-
-    A pixel whose value only ever reflects read/background noise has the same variance
-    across every shot, atom-loaded or not. A pixel the PSF overlaps has *extra* variance,
-    on top of that noise floor, from the dark/bright population split landing on it
-    (``var ≈ noise_floor + p(1-p)(bright-dark)^2`` for that pixel, maximal at the PSF
-    center). So ``variance per pixel, pooled over every atom and shot, minus its median``
-    is a free, data-driven stand-in for "where does the signal live" — effectively an
-    unsupervised matched-filter weight (see ``calibrate_matched_filter`` for the
-    labeled/supervised version of the same idea), usable before any labels exist.
-    """
-    var_map = np.asarray(patches)[:, :, 0, :, :].var(axis=1).mean(axis=0)
-    weights = np.clip(var_map - np.median(var_map), 0, None)
-    total = weights.sum()
-    if total <= 0:
-        return np.full(var_map.shape, 1.0 / var_map.size)
-    return weights / total
-
-
-def plot_site_patches(patches, labels, site_idx, n_show=100, save_path=None, title=None):
-    """One raw patch image per shot for a single site, titled with its label.
-
-    A quick sanity check that the auto-labeling actually tracks real bright spots: a panel
-    with a detected atom (``label: 1``) gets a red outline and should show a visible spot,
-    every other panel is flat noise. If they don't line up, the labeling (or the patch
-    extraction/lattice fit feeding it) needs another look before trusting the calibration
-    built on top of it.
-
-    Args:
-        patches: (n_atoms, n_images, n_reps, patch_size, patch_size) array.
-        labels: (n_atoms, n_images, n_reps, 1) array, as returned by
-            ``fit_double_gaussian_labels``.
-        site_idx: which atom's patches to show.
-        n_show: how many shots to lay out, in a near-square grid (default 100 -> 10x10).
-        save_path: also write the figure here. The figure is shown either way.
-        title: optional figure-level title (e.g. identifying the site's row/col).
-    """
-    n_show = min(n_show, patches.shape[1])
-    n_cols = int(np.ceil(np.sqrt(n_show)))
-    n_rows = int(np.ceil(n_show / n_cols))
-    fig, axes = plt.subplots(n_rows, n_cols, figsize=(n_cols, n_rows), sharex=True, sharey=True, squeeze=False)
-    for n in range(n_rows * n_cols):
-        ax = axes[n // n_cols, n % n_cols]
-        if n < n_show:
-            detected = int(np.asarray(labels[site_idx, n]).reshape(-1)[0]) == 1
-            ax.imshow(patches[site_idx, n, 0, :, :])
-            ax.set_title(f"label: {int(detected)}", fontsize=6, color="red" if detected else "black")
-            ax.set_xticks([])
-            ax.set_yticks([])
-            if detected:
-                for spine in ax.spines.values():
-                    spine.set_color("red")
-                    spine.set_linewidth(2)
-            else:
-                ax.axis("off")
-        else:
-            ax.axis("off")
-    if title:
-        fig.suptitle(title)
-    plt.tight_layout()
-    if save_path is not None:
-        fig.savefig(save_path, dpi=150)
-    plt.show()
-
-
-def _plot_site_fits(flat, diagnostics, thresholds, n_rows, n_cols, save_path=None, show=True):
-    """One histogram per lattice site, row-major, with the fitted Gaussians overlaid.
-
-    Axes are shared so a barely-loaded site is on the same brightness and count scale as
-    its neighbors. The panel title is that site's loading fraction, in red when the fit
-    is degenerate. The legend sits outside the grid.
-    """
-    n_atoms, n_shots = flat.shape
-    if not n_rows or not n_cols or int(n_rows) * int(n_cols) != n_atoms:
-        n_cols = int(np.ceil(np.sqrt(n_atoms)))
-        n_rows = int(np.ceil(n_atoms / n_cols))
-    else:
-        n_rows, n_cols = int(n_rows), int(n_cols)
-
-    lo, hi = float(flat.min()), float(flat.max())
-    pad = 0.02 * (hi - lo) if hi > lo else 1.0
-    x = np.linspace(lo - pad, hi + pad, 400)
-    bin_edges = np.linspace(lo - pad, hi + pad, 41)
-    bin_width = bin_edges[1] - bin_edges[0]
-
-    fig, axes = plt.subplots(
-        n_rows,
-        n_cols,
-        figsize=(1.15 * n_cols, 1.05 * n_rows),
-        sharex=True,
-        sharey=True,
-        squeeze=False,
-        layout="constrained",
-    )
-    from scipy.stats import norm
-
-    legend_handles = None
-    max_counts = 0
-    for i in range(n_atoms):
-        ax = axes[i // n_cols, i % n_cols]
-        counts, _ = np.histogram(flat[i], bins=bin_edges)
-        max_counts = max(max_counts, counts.max())
-        ax.bar(bin_edges[:-1], counts, width=bin_width, align="edge", alpha=0.4, color="gray", label="data")
-        w_bright = diagnostics["loading_fraction"][i]
-        dark_curve = (
-            n_shots * bin_width * (1 - w_bright) * norm.pdf(x, diagnostics["dark_mean"][i], diagnostics["dark_std"][i])
-        )
-        bright_curve = (
-            n_shots * bin_width * w_bright * norm.pdf(x, diagnostics["bright_mean"][i], diagnostics["bright_std"][i])
-        )
-        ax.plot(x, dark_curve, color="tab:blue", label="dark fit")
-        ax.plot(x, bright_curve, color="tab:red", label="bright fit")
-        # ax.plot(x, dark_curve + bright_curve, "k--", label="sum")
-        ax.axvline(thresholds[i], color="k", label="threshold")
-        degenerate = bool(diagnostics["degenerate"][i])
-        ax.set_title(f"filling ratio:{w_bright:.2f}", fontsize=6, color="tab:red" if degenerate else "black")
-        ax.tick_params(labelsize=5)
-        if legend_handles is None:
-            legend_handles, legend_labels = ax.get_legend_handles_labels()
-    for i in range(n_atoms, n_rows * n_cols):
-        axes[i // n_cols, i % n_cols].axis("off")
-    axes[0, 0].set_yscale("log")
-    axes[0, 0].set_ylim(bottom=0.1, top=max_counts * 2)
-    fig.supxlabel(f"patch intensity [{diagnostics['brightness_scaling']}]")
-    fig.supylabel("count")
-    fig.legend(legend_handles, legend_labels, loc="outside upper center", ncol=len(legend_labels), fontsize=8)
-    if save_path is not None:
-        fig.savefig(save_path, dpi=150)
-    if show:
-        plt.show()
-    return fig
-
-
-def _mixture_threshold(gmm):
-    """Brightness where ``gmm.predict`` flips from the darker component to the brighter one."""
-    mu = gmm.means_.ravel()
-    dark, bright = int(np.argmin(mu)), int(np.argmax(mu))
-    lo, hi = float(mu[dark]), float(mu[bright])
-    if np.isclose(lo, hi):
-        return 0.5 * (lo + hi), dark, bright
-    grid = np.linspace(lo, hi, 512)
-    pred = gmm.predict(grid.reshape(-1, 1))
-    flips = np.flatnonzero((pred[:-1] == dark) & (pred[1:] == bright))
-    threshold = float(grid[flips[0]]) if len(flips) else 0.5 * (lo + hi)
-    return threshold, dark, bright
-
-
-def fit_double_gaussian_labels(
-    patches,
-    min_component_frac=0.02,
-    random_state=0,
-    n_rows=None,
-    n_cols=None,
-    plot=True,
-    plot_save_path=None,
-    brightness_scaling="signal_weighted",
-):
-    """Label each atom-image bright/dark via a per-site two-Gaussian-mixture fit.
-
-    Replaces histogram-peak-finding (``quarc_observe.calibration.labeling.label_atoms``)
-    with an explicit mixture-model fit, which:
-
-    - Matches the generative noise model (Poisson photon shot noise + Gaussian readout
-      noise, see ``00a_generate_synthetic_frame.py``) — in the photon-count regime these
-      classifiers run in, both populations are well approximated by Gaussians.
-    - Sets the threshold where ``GaussianMixture.predict`` flips from the dark component
-      to the bright one (the Bayes boundary), not at the midpoint between histogram peaks.
-    - Fits one mixture per site, warm-started from a mixture pooled across every site.
-      A component with fewer than ``min_component_frac`` of that site's shots is
-      discarded and the site keeps the pooled threshold, so a tweezer that almost never
-      loads does not collapse onto a one-peak fit. It is flagged in
-      ``diagnostics["degenerate"]``.
-    - Weights pixels by where the PSF signal actually lands (see
-      ``_signal_weight_map``/``brightness_scaling="signal_weighted"``) instead of averaging the
-      whole patch uniformly. When ``patch_size`` spans the full lattice spacing, most
-      pixels are pure background; a flat average buries the PSF-region signal under their
-      noise and produces a smeared, not-really-bimodal histogram even for an otherwise
-      healthy site.
-
-    Args:
-        patches: (n_atoms, n_images, n_reps, patch_size, patch_size) array.
-        min_component_frac: a component with fewer than this fraction of a site's shots
-            marks that site ``degenerate``. Its threshold then comes from the pooled fit.
-        random_state: seed for the ``GaussianMixture`` fits.
-        n_rows, n_cols: lattice shape used to lay the diagnostic histograms out in
-            site order. Inferred as a near-square grid when omitted or inconsistent
-            with ``n_atoms``.
-        plot: show one histogram per site, with the fitted Gaussians and the decision
-            threshold, on shared axes.
-        plot_save_path: also write that figure here. It is still shown
-            (ignored when ``plot`` is ``False``).
-        brightness_scaling: ``"signal_weighted"`` (default) weights each patch pixel by
-            ``_signal_weight_map`` before summing, so only the pixels the PSF actually
-            overlaps drive the statistic — this matters whenever ``patch_size`` is close
-            to the full lattice spacing, where a plain average is dominated by
-            background-only pixels and the dark/bright histogram comes out smeared
-            instead of bimodal. ``"mean"`` uses the plain unweighted patch average
-            instead (matches the original ``label_atoms`` behavior).
-
-    Returns:
-        labels: (n_atoms, n_images, n_reps, 1) int8, 1 = bright/occupied.
-        thresholds: (n_atoms,) float64 decision threshold per atom.
-        diagnostics: dict of (n_atoms,) arrays: ``loading_fraction``, ``dark_mean``,
-            ``dark_std``, ``bright_mean``, ``bright_std``, ``snr`` (mean separation over
-            average std), ``degenerate`` (bool).
-    """
-    from sklearn.mixture import GaussianMixture
-
-    patches = np.asarray(patches)
-    if brightness_scaling == "signal_weighted":
-        weight_map = _signal_weight_map(patches)
-        shot_values = np.einsum("aijkl,kl->aij", patches, weight_map)
-    elif brightness_scaling == "mean":
-        shot_values = patches.mean(axis=(-1, -2))  # (n_atoms, n_images, n_reps)
-    else:
-        raise ValueError(f"brightness_scaling must be 'signal_weighted' or 'mean', got {brightness_scaling!r}")
-    n_atoms = shot_values.shape[0]
-    flat = shot_values.reshape(n_atoms, -1)  # (n_atoms, n_shots)
-    n_shots = flat.shape[1]
-
-    # Pooled fit: across many sites the ensemble is bimodal even when one site is not,
-    # so it warm-starts every per-site fit and stands in for a site that lacks one class.
-    global_gmm = GaussianMixture(n_components=2, n_init=10, random_state=random_state).fit(flat.reshape(-1, 1))
-    global_threshold, _, _ = _mixture_threshold(global_gmm)
-    global_mu = global_gmm.means_.ravel()
-    global_std = np.sqrt(global_gmm.covariances_.ravel())
-    global_dark, global_bright = int(np.argmin(global_mu)), int(np.argmax(global_mu))
-
-    thresholds = np.empty(n_atoms)
-    dark_mean = np.empty(n_atoms)
-    dark_std = np.empty(n_atoms)
-    bright_mean = np.empty(n_atoms)
-    bright_std = np.empty(n_atoms)
-    loading_fraction = np.empty(n_atoms)
-    degenerate = np.zeros(n_atoms, dtype=bool)
-    labels = np.empty_like(flat, dtype=np.int8)
-
-    min_count = max(1.0, min_component_frac * n_shots)
-    for i in range(n_atoms):
-        site = GaussianMixture(
-            n_components=2,
-            n_init=1,
-            means_init=global_gmm.means_,
-            weights_init=global_gmm.weights_,
-            precisions_init=global_gmm.precisions_,
-            random_state=random_state,
-        ).fit(flat[i].reshape(-1, 1))
-        threshold, dark, bright = _mixture_threshold(site)
-        counts = np.bincount(site.predict(flat[i].reshape(-1, 1)), minlength=2)
-        if counts.min() < min_count:
-            degenerate[i] = True
-            threshold, dark, bright = global_threshold, global_dark, global_bright
-            mu, std = global_mu, global_std
-        else:
-            mu, std = site.means_.ravel(), np.sqrt(site.covariances_.ravel())
-        thresholds[i] = threshold
-        dark_mean[i], dark_std[i] = mu[dark], std[dark]
-        bright_mean[i], bright_std[i] = mu[bright], std[bright]
-        labels[i] = flat[i] > threshold
-        loading_fraction[i] = labels[i].mean()
-
-    diagnostics = {
-        "loading_fraction": loading_fraction,
-        "dark_mean": dark_mean,
-        "dark_std": dark_std,
-        "bright_mean": bright_mean,
-        "bright_std": bright_std,
-        "snr": (bright_mean - dark_mean) / (0.5 * (dark_std + bright_std)),
-        "degenerate": degenerate,
-        "brightness_scaling": brightness_scaling,
-    }
-    labels = labels.reshape(*shot_values.shape, 1)
-    if plot:
-        _plot_site_fits(flat, diagnostics, thresholds, n_rows, n_cols, save_path=plot_save_path)
-    return labels, thresholds, diagnostics
-
-
-def _occupancy_strata(counts):
-    """Quantile bins of per-image bright counts, for ``train_test_split(stratify=)``.
-
-    ``None`` when the counts are too flat, or a bin would hold a single image —
-    sklearn refuses to stratify a class that appears only once.
-    """
-    import warnings
-
-    from sklearn.preprocessing import KBinsDiscretizer
-
-    counts = np.asarray(counts).reshape(-1, 1)
-    n_bins = min(5, len(counts) // 2)
-    if n_bins < 2:
-        return None
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", UserWarning)
-            bins = KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="quantile", subsample=None).fit_transform(
-                counts
-            )
-    except ValueError:
-        return None
-    bins = bins.ravel().astype(int)
-    _, freq = np.unique(bins, return_counts=True)
-    if freq.min() < 2:
-        return None
-    return bins
-
-
-def _balanced_image_split(labels, train_frac, random_state):
-    """Image indices for train/test, stratified by how full each image is.
-
-    ``calibrate_threshold`` / ``calibrate_matched_filter`` take one index into the image
-    axis and apply it to every atom, so this is ``sklearn.model_selection.train_test_split``
-    with ``stratify`` set to the per-image bright-atom count (binned). That keeps the
-    overall loading fraction even across the two sides. sklearn has no multi-label
-    stratify, so a site's own rare bright shots are not placed one-by-one.
-    """
-    from sklearn.model_selection import train_test_split
-
-    lab = np.asarray(labels).reshape(labels.shape[0], labels.shape[1], -1).any(axis=-1)
-    n_images = lab.shape[1]
-    train_idx, test_idx = train_test_split(
-        np.arange(n_images),
-        train_size=train_frac,
-        stratify=_occupancy_strata(lab.sum(axis=0)),
-        random_state=random_state,
-    )
-    return np.asarray(train_idx), np.asarray(test_idx)
-
-
 def calibrate_atom_classifier(
     image_dir,
     grid_rows=None,
@@ -414,29 +81,8 @@ def calibrate_atom_classifier(
     rng_seed=42,
     reference_frame_idx=None,
     use_cropped_reference=False,
-    cal_output_dir="classical/data/calibration_bundle",
-    output_dir=None,
+    output_dir="calibration_bundle",
 ):
-    """Run static calibration end to end: detect the lattice, extract patches, auto-label
-    via ``fit_double_gaussian_labels``, calibrate/evaluate the threshold and matched-filter
-    classifiers, and build a ``CalibrationBundle``.
-
-    ``cal_output_dir`` and ``output_dir`` serve different purposes and are usually both
-    set:
-
-    - ``cal_output_dir`` is the *calibration bundle* — the small, committed artifact
-      (``manifest.json`` + reference image + thresholds/envelopes) a deployed classifier
-      actually loads. Defaults to the shared ``classical/data/calibration_bundle``.
-    - ``output_dir`` is where this run's diagnostic figures (average frame, atom grid +
-      validation summary, per-site double-Gaussian fits) and raw per-shot data
-      (``patches.npy``, ``labels.npy``, ``atom_positions.npy``, ``gmm_thresholds.npy``,
-      ``gmm_diagnostics.npz``) go, so the run can be re-inspected later (e.g. with
-      ``plot_site_patches``) without re-running detection/extraction/fitting. The default
-      ``True`` uses ``default_output_dir`` of the calling script
-      (``data_local/YYYYMMDD/HHMMSS_<script>/``). Pass a path to choose the directory, or
-      ``None`` to skip saving and only show the figures inline. The directory actually
-      used is returned on ``bundle.debug_output_dir``.
-    """
     from quarc_observe.calibration.bundle import CalibrationBundle, ValidationMetrics
     from quarc_observe.calibration.classifiers import (
         calibrate_matched_filter,
@@ -447,20 +93,16 @@ def calibrate_atom_classifier(
         compute_lattice_vectors,
         find_atom_positions,
     )
+    from quarc_observe.calibration.labeling import label_atoms
     from quarc_observe.calibration.patches import crop_to_grid, extract_patches
     from quarc_observe.calibration.visualization import plot_atom_grid, plot_validation_summary
-
-    if output_dir is not None:
-        output_dir = Path(output_dir)
-        output_dir.mkdir(parents=True, exist_ok=True)
-        print(f"Debug output -> {output_dir}")
 
     img_path = CURRENT_DIR / Path(image_dir).expanduser()
     frames = load_frame_from_dir(img_path, max_n_frames=max_images)
     data = np.stack(frames)[:, np.newaxis, :, :] if frames[0].ndim == 2 else np.stack(frames)
     print(f"  Loaded {data.shape[0]} frames, shape per frame: {data.shape[2:]}")
     data_avg = data.mean(axis=(0, 1))
-    plot_frame(data_avg, title="Average frame", save_path=output_dir / "average_frame.png" if output_dir else None)
+    plot_frame(data_avg, title="Average frame")
     all_positions = find_atom_positions(data_avg)
     image_center = np.array([data_avg.shape[0] / 2, data_avg.shape[1] / 2])
     a_row, a_col = compute_lattice_vectors(all_positions, image_center, nn_min_dist=10.0, nn_max_dist=100.0)
@@ -502,35 +144,15 @@ def calibrate_atom_classifier(
     patches = extract_patches(data, atom_positions, spacing)
     print(f"Patches: {patches.shape} ({patches.nbytes / 1e6:.1f} MB)")
 
-    labels, gmm_thresholds, gmm_diagnostics = fit_double_gaussian_labels(
-        patches,
-        n_rows=grid_rows,
-        n_cols=grid_cols,
-        plot_save_path=output_dir / "gmm_site_fits.png" if output_dir else None,
-    )
-    n_degenerate = int(gmm_diagnostics["degenerate"].sum())
-    print(
-        f"Auto-labelled from double-Gaussian fit: {labels.shape}, bright fraction: {labels.mean():.3f}"
-        + (f" ({n_degenerate} degenerate site(s), see gmm_diagnostics)" if n_degenerate else "")
-    )
-
-    if output_dir is not None:
-        np.save(output_dir / "patches.npy", patches)
-        np.save(output_dir / "labels.npy", labels)
-        np.save(output_dir / "atom_positions.npy", atom_positions)
-        np.save(output_dir / "gmm_thresholds.npy", gmm_thresholds)
-        np.savez(
-            output_dir / "gmm_diagnostics.npz",
-            **{k: v for k, v in gmm_diagnostics.items() if isinstance(v, np.ndarray)},
-        )
-        print(f"  Raw patches/labels/diagnostics saved to {output_dir}")
+    labels, _seg_thr = label_atoms(patches)
+    print(f"Auto-labelled from histogram: {labels.shape}, bright fraction: {labels.mean():.3f}")
 
     rng = np.random.default_rng(rng_seed)
     n_images = patches.shape[1]
-    train_idx, test_idx = _balanced_image_split(labels, train_frac, rng_seed)
-    train_bright = float(labels[:, train_idx].mean())
-    test_bright = float(labels[:, test_idx].mean()) if len(test_idx) else float("nan")
-    print(f"Train/test split: {len(train_idx)}/{len(test_idx)} (bright fraction {train_bright:.3f}/{test_bright:.3f})")
+    n_train = int(train_frac * n_images)
+    img_idx = rng.permutation(n_images)
+    train_idx, test_idx = img_idx[:n_train], img_idx[n_train:]
+    print(f"Train/test split: {n_train}/{n_images - n_train}")
 
     thresh_values = calibrate_threshold(patches, train_idx)
     mf_envelopes, mf_thresholds = calibrate_matched_filter(patches, labels, train_idx)
@@ -586,8 +208,8 @@ def calibrate_atom_classifier(
         validation=ValidationMetrics(
             matched_filter_accuracy=metrics.get("matched_filter_accuracy"),
             threshold_accuracy=metrics.get("threshold_accuracy"),
-            n_train=len(train_idx),
-            n_test=len(train_idx),
+            n_train=n_train,
+            n_test=n_images - n_train,
         ),
         description=(f"Static calibration" + ("" if use_cropped_reference else " (full frame)")),
         source_type="static",
@@ -597,13 +219,11 @@ def calibrate_atom_classifier(
     plot_atom_grid(bundle, ax=axes[0])
     plot_validation_summary(metrics, ax=axes[1])
     plt.tight_layout()
-    if output_dir is not None:
-        fig.savefig(output_dir / "atom_grid_validation.png", dpi=150)
     plt.show()
     print(bundle)
 
-    if cal_output_dir:
-        saved = bundle.save(cal_output_dir)
+    if output_dir:
+        saved = bundle.save(output_dir)
         print(f"Bundle saved to {saved}")
         print(f"Files: {[f.name for f in saved.iterdir()]}")
 
@@ -613,9 +233,8 @@ def calibrate_atom_classifier(
         assert loaded.has_matched_filter == bundle.has_matched_filter
         print("Roundtrip OK")
     else:
-        print("No calibration-bundle output directory provided, skipping save and load")
+        print("No output directory provided, skipping save and load")
 
-    bundle.debug_output_dir = output_dir
     return bundle
 
 
@@ -630,18 +249,20 @@ def plot_frame(frame, save_path=None, title=None):
     plt.tight_layout()
     if save_path is not None:
         plt.savefig(save_path)
-    plt.show()
+        plt.close()
+    else:
+        plt.show()
 
 
 def default_output_dir(file) -> Path:
-    """``data_local/YYYYMMDD/HHMMSS_<script>/`` for one run.
+    """``data/YYYYMMDD/HHMMSS_<script>/`` for one run.
 
-    Calibration and synthetic datasets stay under ``classical/data``.
+    Calibration and synthetic datasets stay under ``data``.
     """
     from datetime import datetime
 
     now = datetime.now()
-    return CURRENT_DIR / "data_local" / now.strftime("%Y%m%d") / f"{now.strftime('%H%M%S')}_{Path(file).stem}"
+    return CURRENT_DIR / "data" / now.strftime("%Y%m%d") / f"{now.strftime('%H%M%S')}_{Path(file).stem}"
 
 
 def parse_capture_args(description, output_dir, configure=None):
@@ -656,7 +277,7 @@ def parse_capture_args(description, output_dir, configure=None):
 
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("camera", choices=("mock", "teledyne"), nargs="?", default="mock")
-    parser.add_argument("--opc", default="opc")
+    parser.add_argument("--opc", default="local")
     parser.add_argument("--opx", default="opx")
     parser.add_argument("--output_dir", type=Path, default=output_dir)
     parser.add_argument("--frames", type=int, default=1, help="number of frames to capture")
@@ -760,9 +381,9 @@ def capture_frames_async(job, count, instance="Observe", camera_index=0, timeout
     return future
 
 
-def print_frame_timing(root: Path) -> None:
-    """Print per-frame latency from the newest Observe log under `root`."""
-    from quarc_observe.latency import parse_observe_log
+def print_frame_timing(root: Path, save_path: Path | None = None) -> None:
+    """Print per-frame latency from the newest Observe log under `root`, and optionally save its plot."""
+    from quarc_observe.latency import arrays_from_frames, parse_observe_log, plot_latency
 
     logs = list((root / ".quarc" / "build" / ".qmctl" / "logs").glob("*/Observe.log"))
     if not logs:
@@ -775,6 +396,21 @@ def print_frame_timing(root: Path) -> None:
             f"plan={frame_timing['plan']}µs total={frame_timing['total']}µs "
             f"actions={frame_timing['actions']}"
         )
+    if save_path is not None and frames:
+        # plot_latency calls plt.show() internally; intercept it to save without blocking.
+        orig_show = plt.show
+
+        def _save_only(*_args, **_kwargs):
+            fig = plt.gcf()
+            fig.savefig(str(save_path), dpi=150)
+            plt.close(fig)
+
+        plt.show = _save_only
+        try:
+            plot_latency(*arrays_from_frames(frames))
+        finally:
+            plt.show = orig_show
+        print(f"Saved latency figure to {save_path}")
 
 
 def print_qua_timing(job, timeout: float = 10.0) -> None:
@@ -835,6 +471,7 @@ def capture_frames(camera, target, n_frames=1, interval=0.2, root=None):
         transport=quarc.Transport.GRPC,
         config=ObserveModuleConfig(
             camera_config=camera_config(camera),
+            calibration_bundle="calibration_bundle",  # copied to the target on every deploy
             classifier_config=MockClassifierConfig(),
             planner_config=NoOpPlannerConfig(),
             enable_latency_tracking=True,
@@ -942,13 +579,16 @@ def load_frame_from_dir(frame_dir, max_n_frames=100, return_path=False, randomiz
     frame_path_list = []
     frame_dir = Path(frame_dir)
     frame_files = [file for file in frame_dir.glob("*.*") if file.suffix in FRAME_LOADERS]
-
     if randomized:
         random.shuffle(frame_files)
     for file in frame_files[:max_n_frames]:
-        frame = load_frame(file)
-        frame_list.append(frame)
-        frame_path_list.append(file)
+        try:
+            frame = load_frame(file)
+            frame_list.append(frame)
+            frame_path_list.append(file)
+        except Exception as e:
+            # print(f"Error loading frame {file}: {e}")
+            continue
 
     print(f"Loaded {len(frame_list)} frames from {frame_dir}")
     if return_path:
@@ -1018,7 +658,7 @@ def plot_frames(frames, output_dir=None, occupancies=None, classifier_dir=None, 
             print(f"Saved frame {i:04d} to {path}")
 
 
-def plot_occupation_transfer(frame_init, frame_final, occ_mat_init, occ_mat_final):
+def plot_occupation_transfer(frame_init, frame_final, occ_mat_init, occ_mat_final, save_path=None):
     """Plot captured frames alongside occupancy matrices for an occupation-transfer run.
 
     `occ_mat_init`/`occ_mat_final` may be flat or already shaped to the grid — both are
@@ -1057,6 +697,9 @@ def plot_occupation_transfer(frame_init, frame_final, occ_mat_init, occ_mat_fina
     ax[1, 1].set_aspect("equal")
     ax[1, 1].set_title("Final vs target")
     plt.tight_layout()
+    if save_path is not None:
+        fig.savefig(str(save_path), dpi=150)
+        print(f"Saved occupation transfer figure to {save_path}")
     plt.show()
 
 
@@ -1089,6 +732,51 @@ def plot_sorting_camera_frames(frame_init, frame_final, occ_mat_init, occ_mat_fi
     if save_path is not None:
         fig.savefig(str(save_path), dpi=150)
         print(f"Saved camera before/after figure to {save_path}")
+    plt.show()
+
+
+def plot_sorting_moves(frame, occ_mat, moves, calibration_dir, *, target_pattern="compact", save_path=None):
+    """Visualize planned (source, target) moves over the initial frame via `plot_sorting_plan`."""
+    from quarc_observe.calibration import CalibrationBundle
+    from quarc_observe.calibration.visualization import plot_sorting_plan, rows_left_target_indices
+
+    bundle = CalibrationBundle.load(Path(calibration_dir))
+    occupancy = np.asarray(occ_mat).astype(np.int8).reshape(-1)
+    move_pairs = [(int(s), int(d)) for s, d in np.asarray(moves).reshape(-1, 2)]
+    kwargs = {}
+    if target_pattern == "rows_left":
+        xy = np.column_stack((bundle.atom_positions[:, 1], bundle.atom_positions[:, 0]))
+        kwargs = dict(
+            target_indices=rows_left_target_indices(xy, occupancy),
+            target_outline="sites",
+            target_label="rows_left target",
+        )
+    elif target_pattern != "compact":
+        kwargs = dict(
+            target_indices=np.arange(int(occupancy.sum())),
+            target_outline="sites",
+            target_label=f"{target_pattern} (0..N-1)",
+        )
+    fig, axs = plt.subplots(1, 2, figsize=(12, 6))
+    plot_sorting_plan(frame, bundle, occupancy, move_pairs, axs=axs, **kwargs)
+    pos = bundle.atom_positions
+    for idx, (s, d) in enumerate(move_pairs, start=1):
+        mx = 0.5 * (pos[s, 1] + pos[d, 1])
+        my = 0.5 * (pos[s, 0] + pos[d, 0])
+        axs[0].text(
+            mx,
+            my,
+            str(idx),
+            color="yellow",
+            fontsize=6,
+            ha="center",
+            va="center",
+            bbox=dict(boxstyle="round,pad=0.1", fc="black", ec="none", alpha=0.6),
+        )
+    fig.tight_layout()
+    if save_path is not None:
+        fig.savefig(str(save_path), dpi=150)
+        print(f"Saved sorting moves figure to {save_path}")
     plt.show()
 
 
