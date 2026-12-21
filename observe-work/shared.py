@@ -780,6 +780,134 @@ def plot_sorting_moves(frame, occ_mat, moves, calibration_dir, *, target_pattern
     plt.show()
 
 
+def plot_hipars_moves(frame, occ_mat, moves, target_2d, calibration_dir, *, save_path=None):
+    """Visualize multi-step parallel HiPARS moves (including .5 channel paths) and post-plan occupancy."""
+    from hipars_plugin.params import simulate_hipars_moves
+    from quarc_observe.calibration import CalibrationBundle
+    from quarc_observe.calibration.visualization import plot_sorting_plan
+
+    bundle = CalibrationBundle.load(Path(calibration_dir))
+    target_arr = np.asarray(target_2d, dtype=np.int8)
+    n_rows, n_cols = target_arr.shape
+    occ_2d = np.asarray(occ_mat, dtype=np.int8).reshape(n_rows, n_cols)
+    occ_after_2d, paths_per_move = simulate_hipars_moves(occ_2d, moves)
+    target_indices = np.flatnonzero(target_arr.ravel())
+
+    rr, cc = np.meshgrid(np.arange(n_rows), np.arange(n_cols), indexing="ij")
+    design = np.column_stack([np.ones(n_rows * n_cols), rr.ravel(), cc.ravel()])
+    # bundle.atom_positions is (y_px, x_px)
+    coef_y, *_ = np.linalg.lstsq(design, bundle.atom_positions[:, 0], rcond=None)
+    coef_x, *_ = np.linalg.lstsq(design, bundle.atom_positions[:, 1], rcond=None)
+    to_xy = lambda r, c: (coef_x[0] + coef_x[1] * r + coef_x[2] * c, coef_y[0] + coef_y[1] * r + coef_y[2] * c)
+
+    fig, axs = plt.subplots(1, 2, figsize=(12, 6))
+    scratch_fig, scratch_axs = plt.subplots(1, 2)
+    try:
+        plot_sorting_plan(
+            frame,
+            bundle,
+            occ_2d.ravel(),
+            [],
+            target_indices=target_indices,
+            target_outline="sites",
+            target_label="HiPARS target",
+            axs=[axs[0], scratch_axs[0]],
+        )
+        plot_sorting_plan(
+            frame,
+            bundle,
+            occ_after_2d.ravel(),
+            [],
+            target_indices=target_indices,
+            target_outline="sites",
+            target_label="HiPARS target",
+            axs=[axs[1], scratch_axs[1]],
+        )
+    finally:
+        plt.close(scratch_fig)
+
+    n_submoves = sum(len(m) - 1 for m in moves)
+    axs[1].set_title(f"After HiPARS plan ({len(moves)} parallel moves, {n_submoves} submoves)")
+    cmap = plt.get_cmap("tab20")
+
+    def _draw_move_paths(ax, move_paths, color, label_text=None):
+        for path in move_paths:
+            if len(path) < 2 or path[0] == path[-1]:
+                continue
+            pts = [to_xy(r, c) for r, c in path]
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            if len(pts) > 2:
+                ax.plot(xs[:-1], ys[:-1], color=color, lw=1.2, alpha=0.9)
+            ax.annotate(
+                "",
+                xy=(xs[-1], ys[-1]),
+                xytext=(xs[-2], ys[-2]),
+                arrowprops=dict(arrowstyle="->", color=color, lw=1.3, shrinkA=0, shrinkB=0),
+            )
+            if label_text is not None:
+                mid = len(pts) // 2
+                mx = 0.5 * (xs[mid - 1] + xs[mid])
+                my = 0.5 * (ys[mid - 1] + ys[mid])
+                ax.text(
+                    mx,
+                    my,
+                    label_text,
+                    color="yellow",
+                    fontsize=6,
+                    ha="center",
+                    va="center",
+                    bbox=dict(boxstyle="round,pad=0.1", fc="black", ec="none", alpha=0.65),
+                )
+
+    for m_idx, move_paths in enumerate(paths_per_move, start=1):
+        _draw_move_paths(axs[0], move_paths, cmap((m_idx - 1) % 20), str(m_idx))
+
+    fig.tight_layout()
+    if save_path is not None:
+        save_path = Path(save_path)
+        fig.savefig(str(save_path), dpi=150)
+        print(f"Saved HiPARS sorting moves figure to {save_path}")
+
+        if len(moves) > 0:
+            ncols_grid = min(4, len(moves))
+            nrows_grid = (len(moves) + ncols_grid - 1) // ncols_grid
+            step_fig, step_axs = plt.subplots(
+                nrows_grid, ncols_grid, figsize=(4.0 * ncols_grid, 4.0 * nrows_grid), squeeze=False
+            )
+            cur_occ = occ_2d.copy()
+            dummy_fig, dummy_ax = plt.subplots(1, 1)
+            try:
+                for idx, (steps, move_paths) in enumerate(zip(moves, paths_per_move)):
+                    ax_m = step_axs[idx // ncols_grid, idx % ncols_grid]
+                    plot_sorting_plan(
+                        frame,
+                        bundle,
+                        cur_occ.ravel(),
+                        [],
+                        target_indices=target_indices,
+                        target_outline="sites",
+                        target_label="target",
+                        axs=[ax_m, dummy_ax],
+                    )
+                    legend = ax_m.get_legend()
+                    if legend is not None and idx > 0:
+                        legend.remove()
+                    _draw_move_paths(ax_m, move_paths, "cyan", None)
+                    ax_m.set_title(f"Move {idx + 1}: {len(move_paths)} atoms ({len(steps) - 1} submoves)", fontsize=9)
+                    cur_occ, _ = simulate_hipars_moves(cur_occ, [steps])
+                for idx in range(len(moves), nrows_grid * ncols_grid):
+                    step_axs[idx // ncols_grid, idx % ncols_grid].axis("off")
+            finally:
+                plt.close(dummy_fig)
+            step_fig.tight_layout()
+            steps_path = save_path.with_name(f"{save_path.stem}_steps{save_path.suffix}")
+            step_fig.savefig(str(steps_path), dpi=150)
+            plt.close(step_fig)
+            print(f"Saved per-move HiPARS breakdown to {steps_path}")
+    plt.show()
+
+
 def get_raw_qm_job(
     quarc_job: quarc.Job,
     module_name: str,

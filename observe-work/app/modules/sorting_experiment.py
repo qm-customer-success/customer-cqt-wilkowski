@@ -15,6 +15,7 @@ class SortingExperimentConfig:
     # "none": ConditionalLoadConfig (QUA computes row compression).
     # "row_local": RowLocalPlannerConfig (row-grouped (src, dst) move pairs).
     # "sorting": SortingPlannerConfig (sequential 2D (src, dst) move pairs).
+    # "hipars": ExternalPlannerConfig (multi-step 2D parallel moves parsed simultaneously).
     planner_mode: str = "none"
 
 

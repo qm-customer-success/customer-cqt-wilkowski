@@ -28,6 +28,7 @@ from qm.qua import (
     declare,
     declare_stream,
     else_,
+    fixed,
     for_,
     frame_rotation_2pi,
     if_,
@@ -85,6 +86,26 @@ class SortingExperiment(SortingExperimentBase):
         ]
         target_frequencies_1d = [value for row in target_frequencies_full for value in row]
 
+        half_offset = 32
+        half_table_size = 96
+
+        def _half_step_ifs(ifs: list[int]) -> list[int]:
+            n = len(ifs)
+            lo_step = (ifs[1] - ifs[0]) // 2 if n > 1 else 0
+            hi_step = (ifs[-1] - ifs[-2]) // 2 if n > 1 else 0
+            out: list[int] = []
+            for k in range(half_table_size):
+                h = k - half_offset
+                if h < 0:
+                    out.append(ifs[0] + h * lo_step)
+                elif h >= 2 * (n - 1):
+                    out.append(ifs[-1] + (h - 2 * (n - 1)) * hi_step)
+                elif h % 2 == 0:
+                    out.append(ifs[h // 2])
+                else:
+                    out.append((ifs[h // 2] + ifs[h // 2 + 1]) // 2)
+            return out
+
         return SimpleNamespace(
             total_number_of_tweezers=total_number_of_tweezers,
             nb_of_cols=nb_of_cols,
@@ -92,6 +113,9 @@ class SortingExperiment(SortingExperimentBase):
             array_len=nb_of_rows * nb_of_cols,
             column_IFs=column_IFs,
             row_IFs=row_IFs,
+            half_offset=half_offset,
+            half_col_IFs=_half_step_ifs(column_IFs),
+            half_row_IFs=_half_step_ifs(row_IFs),
             atom_target_list=atom_target_list,
             atom_target_1d=atom_target_1d,
             target_frequencies_full=target_frequencies_full,
@@ -111,7 +135,7 @@ class SortingExperiment(SortingExperimentBase):
         self.x_amp_calibration, self.y_amp_calibration = self.load_amp_calibration()
 
         mode = self.module_config.planner_mode
-        if mode not in ("none", "row_local", "sorting"):
+        if mode not in ("none", "row_local", "sorting", "hipars"):
             raise ValueError(f"unknown planner_mode: {mode!r}")
 
         self.raw_adc = declare_stream(adc_trace=True)
@@ -131,6 +155,36 @@ class SortingExperiment(SortingExperimentBase):
             self.atom_location_full_qua = declare(int, value=[1] * self.plan.array_len)
             self.atom_location_stream = declare_stream()
             self.atom_index = declare(int)
+        elif mode == "hipars":
+            from configuration import NUM_X_TWEEZERS, NUM_Y_TWEEZERS
+
+            self.max_actions = 2048
+            self.actions_qua = declare(int, value=[0] * self.max_actions)
+            self.total_actions = declare(int)
+            self.action_val = declare(int)
+            self.moves_stream = declare_stream()
+            self.half_col_freq_qua = declare(int, value=self.plan.half_col_IFs)
+            self.half_row_freq_qua = declare(int, value=self.plan.half_row_IFs)
+            self.move_cursor = declare(int)
+            self.n_steps = declare(int)
+            self.n_rows = declare(int)
+            self.n_cols = declare(int)
+            self.step_stride = declare(int)
+            self.sub_idx = declare(int)
+            self.sub_base = declare(int)
+            self.next_base = declare(int)
+            self.is_first_sub = declare(bool)
+            self.is_last_sub = declare(bool)
+            self.x_h0 = [declare(int) for _ in range(NUM_X_TWEEZERS)]
+            self.x_h1 = [declare(int) for _ in range(NUM_X_TWEEZERS)]
+            self.x_start_freqs = [declare(int) for _ in range(NUM_X_TWEEZERS)]
+            self.x_dets = [declare(int) for _ in range(NUM_X_TWEEZERS)]
+            self.x_cumsums = [declare(fixed) for _ in range(NUM_X_TWEEZERS)]
+            self.y_h0 = [declare(int) for _ in range(NUM_Y_TWEEZERS)]
+            self.y_h1 = [declare(int) for _ in range(NUM_Y_TWEEZERS)]
+            self.y_start_freqs = [declare(int) for _ in range(NUM_Y_TWEEZERS)]
+            self.y_dets = [declare(int) for _ in range(NUM_Y_TWEEZERS)]
+            self.y_cumsums = [declare(fixed) for _ in range(NUM_Y_TWEEZERS)]
         else:
             # 2x array_len leaves headroom for LSAP cycle-parking moves.
             self.max_moves = self.plan.array_len * 2
@@ -209,6 +263,22 @@ class SortingExperiment(SortingExperimentBase):
             assign(self.remaining, self.remaining - self.pulled)
         qm_debug(INFO, "moves pulled=", self.num_moves)
 
+    def populate_hipars_actions(self) -> None:
+        """Pull flat HiPARS parallel-move buffer from Observe and stream it."""
+        assign(self.total_actions, 0)
+        assign(self.remaining, self.observe.available_actions())
+        with while_(self.remaining > 0):
+            chunk = self.observe.pull_next_actions(self.remaining)
+            assign(self.pulled, chunk["num_actions"])
+            with for_(self.site_index, 0, self.site_index < self.pulled, self.site_index + 1):
+                with if_(self.total_actions < self.max_actions):
+                    assign(self.action_val, chunk["actions"][self.site_index])
+                    assign(self.actions_qua[self.total_actions], self.action_val)
+                    save(self.action_val, self.moves_stream)
+                    assign(self.total_actions, self.total_actions + 1)
+            assign(self.remaining, self.remaining - self.pulled)
+        qm_debug(INFO, "hipars action ints pulled=", self.total_actions)
+
     def discard_actions(self) -> None:
         """Drain the plan so the next arm() does not fail on a non-empty queue."""
         assign(self.remaining, self.observe.available_actions())
@@ -228,7 +298,7 @@ class SortingExperiment(SortingExperimentBase):
             y_tweezer_phases,
         )
         from qua_macros.array_sorting_macros import assign_tweezers_to_atoms, find_number_of_tweezers, get_current_row
-        from qua_macros.minimal_jerk import play_minimal_jerk_chirp
+        from qua_macros.minimal_jerk import play_minimal_jerk_chirp, play_minimal_jerk_submove
         from qua_macros.triggers import wait_for_external_trigger
 
         plan = self.plan
@@ -237,14 +307,95 @@ class SortingExperiment(SortingExperimentBase):
         # 0: start immediately. 1: block on Ext Trig 2. 2: loopback trigger, then wait.
         wait_for_external_trigger(self.module_config.trigger_mode)
 
-        # Frame 0 (before sorting): Observe supplies either empty sites or (src, dst) moves.
+        # Frame 0 (before sorting): Observe supplies either empty sites, (src, dst) moves, or HiPARS parallel moves.
         self.capture_frame()
         if mode == "none":
             self.populate_atom_locations()
+        elif mode == "hipars":
+            self.populate_hipars_actions()
         else:
             self.populate_moves()
 
-        if mode == "sorting":
+        if mode == "hipars":
+            for index, element in enumerate(x_tweezer_elements):
+                frame_rotation_2pi(float(x_tweezer_phases[index]), element)
+            for index, element in enumerate(y_tweezer_elements):
+                frame_rotation_2pi(float(y_tweezer_phases[index]), element)
+
+            assign(self.move_cursor, 0)
+            with while_(self.move_cursor + 3 <= self.total_actions):
+                assign(self.n_steps, self.actions_qua[self.move_cursor])
+                assign(self.n_rows, self.actions_qua[self.move_cursor + 1])
+                assign(self.n_cols, self.actions_qua[self.move_cursor + 2])
+                assign(self.step_stride, self.n_rows + self.n_cols)
+
+                with for_(self.sub_idx, 0, self.sub_idx < self.n_steps - 1, self.sub_idx + 1):
+                    assign(self.sub_base, self.move_cursor + 3 + self.sub_idx * self.step_stride)
+                    assign(self.next_base, self.sub_base + self.step_stride)
+                    assign(self.is_first_sub, self.sub_idx == 0)
+                    assign(self.is_last_sub, self.sub_idx == self.n_steps - 2)
+
+                    # Every dedicated tweezer core parses its own start/end half-step tone in O(1) simultaneously.
+                    for index, _element in enumerate(x_tweezer_elements):
+                        with if_(self.n_cols > index):
+                            assign(
+                                self.x_h0[index],
+                                self.actions_qua[self.sub_base + self.n_rows + index] + plan.half_offset,
+                            )
+                            assign(
+                                self.x_h1[index],
+                                self.actions_qua[self.next_base + self.n_rows + index] + plan.half_offset,
+                            )
+                            assign(self.x_start_freqs[index], self.half_col_freq_qua[self.x_h0[index]])
+                            assign(
+                                self.x_dets[index],
+                                self.half_col_freq_qua[self.x_h1[index]] - self.x_start_freqs[index],
+                            )
+                    for index, _element in enumerate(y_tweezer_elements):
+                        with if_(self.n_rows > index):
+                            assign(self.y_h0[index], self.actions_qua[self.sub_base + index] + plan.half_offset)
+                            assign(self.y_h1[index], self.actions_qua[self.next_base + index] + plan.half_offset)
+                            assign(self.y_start_freqs[index], self.half_row_freq_qua[self.y_h0[index]])
+                            assign(
+                                self.y_dets[index],
+                                self.half_row_freq_qua[self.y_h1[index]] - self.y_start_freqs[index],
+                            )
+
+                    align(*all_tweezer_elements, "detector")
+
+                    for index, element in enumerate(x_tweezer_elements):
+                        with if_(self.n_cols > index):
+                            play_minimal_jerk_submove(
+                                element,
+                                self.x_start_freqs[index],
+                                self.x_dets[index],
+                                self.is_first_sub,
+                                self.is_last_sub,
+                                self.x_cumsums[index],
+                                segment_length,
+                                number_of_segments,
+                                amp_calibration=self.x_amp_calibration,
+                            )
+                    for index, element in enumerate(y_tweezer_elements):
+                        with if_(self.n_rows > index):
+                            play_minimal_jerk_submove(
+                                element,
+                                self.y_start_freqs[index],
+                                self.y_dets[index],
+                                self.is_first_sub,
+                                self.is_last_sub,
+                                self.y_cumsums[index],
+                                segment_length,
+                                number_of_segments,
+                                amp_calibration=self.y_amp_calibration,
+                            )
+
+                    if self.module_config.check_readout_with_loopback:
+                        measure("readout", "detector", adc_stream=self.raw_adc)
+                    align(*all_tweezer_elements, "detector")
+
+                assign(self.move_cursor, self.move_cursor + 3 + self.n_steps * self.step_stride)
+        elif mode == "sorting":
             frame_rotation_2pi(float(x_tweezer_phases[0]), x_tweezer_elements[0])
             frame_rotation_2pi(float(y_tweezer_phases[0]), y_tweezer_elements[0])
             with for_(self.move_idx, 0, self.move_idx < self.num_moves, self.move_idx + 1):
