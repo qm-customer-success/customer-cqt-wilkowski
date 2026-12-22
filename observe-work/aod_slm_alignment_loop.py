@@ -70,7 +70,7 @@ def run_scan(row, cols) -> Path:
     started = time.time()
     env = {**os.environ, "SLM_ALIGN_ROW": str(row), "SLM_ALIGN_COLS": ",".join(map(str, cols))}
     subprocess.run([sys.executable, "aod_slm_transfer_test.py"], cwd=HERE, env=env, check=True)
-    runs = [p for p in (HERE / "data_local").glob("*/*_aod_slm_transfer_test") if p.stat().st_mtime > started]
+    runs = [p for p in (HERE / "data").glob("*/*_aod_slm_transfer_test") if p.stat().st_mtime > started]
     if not runs:
         raise RuntimeError("the scan finished but wrote no run folder")
     return max(runs, key=lambda p: p.stat().st_mtime)
@@ -154,7 +154,7 @@ def main() -> None:
             return
 
         site = np.array([[best_offset(L[r, c], P[r, c], xs, ys)[:2] for c in range(n_cols)] for r in range(n_rows)])
-        out = HERE / "data_local" / time.strftime("%Y%m%d") / f"{time.strftime('%H%M%S')}_slm_alignment_round{round_no}"
+        out = HERE / "data" / time.strftime("%Y%m%d") / f"{time.strftime('%H%M%S')}_slm_alignment_round{round_no}"
         out.mkdir(parents=True, exist_ok=True)
         np.savez(out / "site_counts.npz", loaded=L, picked=P, col_err=col_err, row_err=row_err, site_best=site)
         plot_sites(site[:, :, 0], site[:, :, 1], out / "site_offsets.png")

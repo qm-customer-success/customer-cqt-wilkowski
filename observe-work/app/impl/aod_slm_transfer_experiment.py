@@ -137,7 +137,7 @@ def optimised_phases_2pi(freqs_hz, restarts=40):
 
 # Phases found once per tone setting are saved here and reused, so the search only runs for new frequencies.
 # Delete the file (or one entry) to search again.
-PHASE_CACHE = os.path.join(os.path.dirname(__file__), "..", "..", "data_local", "optimised_phases.json")
+PHASE_CACHE = os.path.join(os.path.dirname(__file__), "..", "..", "data", "optimised_phases.json")
 
 
 def cached_optimised_phases_2pi(freqs_hz):
@@ -150,6 +150,7 @@ def cached_optimised_phases_2pi(freqs_hz):
         print(f"X tone phases: reusing the saved optimised set for these {len(freqs_hz)} tones ({PHASE_CACHE})")
         return cache[key]
     cache[key] = optimised_phases_2pi(freqs_hz)
+    os.makedirs(os.path.dirname(PHASE_CACHE), exist_ok=True)
     with open(PHASE_CACHE, "w") as f:
         json.dump(cache, f, indent=1)
     print(f"X tone phases: optimised set saved to {PHASE_CACHE}")

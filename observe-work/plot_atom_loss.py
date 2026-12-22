@@ -1,4 +1,4 @@
-"""Atom loss statistics for every rearrangement run in data_local/.
+"""Atom loss statistics for every rearrangement run in data/.
 
 For each */*_final_tof_sequence folder holding atom_location_all_images.npy (shots, images, rows, cols)
 it writes atom_loss.png into that folder:
@@ -7,7 +7,7 @@ it writes atom_loss.png into that folder:
   3. per-site loss probability in round 1: occupied in image 1, empty in image 2
      (moved atoms count as lost from their start site if they did not end up there, so this map
      shows WHERE atoms disappear only for the sites nothing moved out of; read it as a hint)
-and data_local/atom_loss_summary.png comparing every run.
+and data/atom_loss_summary.png comparing every run.
 
 Only counts, no replay of the moves: valid whatever sort settings the run used.
 
@@ -22,7 +22,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-DATA = Path(__file__).resolve().parent / "data_local"
+DATA = Path(__file__).resolve().parent / "data"
 try:   # target of the CURRENT config, camera frame (AOD (r, c) -> classifier (c, n-1-r)); older runs may differ
     import json
     TARGET_CAM = np.rot90(np.array(json.load(open(DATA.parent / "configuration/DATA_CONFIG_CQT.json"))

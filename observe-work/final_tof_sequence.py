@@ -76,34 +76,27 @@ observe = quarc.module(Observe, target="opc",  # "local" has no OPNIC transport
                                capture_last_frame=True))  # lets the host pull each frame's pixels
 
 from app.impl.tof_experiment import TofExperiment
+from app.modules.tof_experiment import TofExperimentConfig
 
-# target = [[0] * 11 for _ in range(11)]
-# target[0][1] = 1
-# TofExperiment.ATOM_TARGET_LOCATION = target 
-TofExperiment.ATOM_TARGET_LOCATION    = DataConfig["atom_target_location"]
-TofExperiment.TWEEZER_COLUMN_LOCATION = DataConfig["tweezer_column_location"]
-TofExperiment.TWEEZER_ROW_LOCATION    = DataConfig["tweezer_row_location"]
 # The Y-pass and rebalance only work on a filled rectangular target; any other shape (e.g. "CQT") runs
 # the row-pass only. Switch back to the block: copy atom_target_location_block7x7 in DATA_CONFIG_CQT.json.
-_t = np.array(TofExperiment.ATOM_TARGET_LOCATION, dtype=bool)
+_t = np.array(DataConfig["atom_target_location"], dtype=bool)
 _lines, _cols = np.flatnonzero(_t.any(1)), np.flatnonzero(_t.any(0))
-if not _t[_lines[0]:_lines[-1] + 1, _cols[0]:_cols[-1] + 1].all():
-    TofExperiment.DO_Y_PASS = False
-    TofExperiment.DO_REBALANCE = False
+_is_rectangle = bool(_t[_lines[0]:_lines[-1] + 1, _cols[0]:_cols[-1] + 1].all())
+if not _is_rectangle:
     print("Target is not a rectangle: row-pass only (Y-pass and rebalance off)")
-# Y-pass off: with a 15x15 target it needs 16 chirp copies and the OPX compile timed out. True = back on.
-TofExperiment.DO_Y_PASS = False   # comment out to turn the Y-pass back on (class default)
-# TofExperiment.DO_REBALANCE = False   # comment out to turn rebalance back on (class default; needs SORT_ROUNDS > 1)
-# Rebalance on: spare-column atoms move up/down (RB_Y_TONES Y tones) into short lines before every row pass.
-TofExperiment.SHOT_GAP_CYCLES = int(10e-3 * 1e9 / 4)   # 10 ms between shots (was 200 ms)
-
-if CALIBRATE:
-    TofExperiment.SHOT_GAP_CYCLES = int(CALIBRATION_GAP_S * 1e9 / 4)
-    TofExperiment.DO_SORT = False
-plan = TofExperiment.build_sort_plan()  # after the targets above: it reads them
+tof_config = TofExperimentConfig(
+    # Y-pass off: with a 15x15 target it needs 16 chirp copies and the OPX compile timed out. _is_rectangle = back on.
+    do_y_pass=False,
+    # Spare-column atoms move up/down (RB_Y_TONES Y tones) into short lines before every row pass.
+    do_rebalance=_is_rectangle,
+    shot_gap_cycles=int((CALIBRATION_GAP_S if CALIBRATE else 10e-3) * 1e9 / 4),   # normal runs: 10 ms (was 200 ms)
+    do_sort=not CALIBRATE,
+)
+plan = TofExperiment.build_sort_plan()
 # The calibrations this program is built with: the latency check below corrects relative to these.
 x_amp_calibration, y_amp_calibration = TofExperiment.load_amp_calibration()
-experiment = quarc.module(TofExperiment, observe=observe, target="opx")
+experiment = quarc.module(TofExperiment, observe=observe, target="opx", config=tof_config)
 
 # The 15+15 tweezer / 21x21 program takes > 120 s to compile on the OPX (qm's default call timeout,
 # which quarc.timeouts does not cover). Give every QuantumMachinesManager quarc opens 10 min instead.
@@ -153,7 +146,7 @@ try:
 finally:
     job.stop()
 
-out_dir = default_output_dir(__file__)   # data_local/YYYYMMDD/HHMMSS_final_tof_sequence/
+out_dir = default_output_dir(__file__)   # data/YYYYMMDD/HHMMSS_final_tof_sequence/
 out_dir.mkdir(parents=True, exist_ok=True)
 if SAVE_FRAMES and frames is not None:
     save_frames(frames, out_dir / "frames")  # frame_0001.raw ... FRAMES_PER_SHOT per shot
@@ -214,16 +207,16 @@ if per_shot > 1:
     np.save(out_dir / "atom_location_after_sort.npy", occ_after)
     if per_shot > 2:   # several rounds: keep every image's map and show how the fill grows per round
         np.save(out_dir / "atom_location_all_images.npy", occ_all)
-        _tgt = np.rot90(np.array(TofExperiment.ATOM_TARGET_LOCATION), -1).astype(bool)
+        _tgt = np.rot90(np.array(DataConfig["atom_target_location"]), -1).astype(bool)
         print("Target fill per image (before sort, after round 1, 2, ...):",
               [round(float((occ_all[:, k].astype(bool) & _tgt).sum() / (len(occ_all) * _tgt.sum())), 3) for k in range(per_shot)])
     print("After sort, probability per site:\n", occ_after.mean(0))
     # Target is in AOD frame; on camera AOD (r, c) is classifier (c, n-1-r), i.e. rot90(-1).
-    print("Expected target on camera:\n", np.rot90(np.array(TofExperiment.ATOM_TARGET_LOCATION), -1))
+    print("Expected target on camera:\n", np.rot90(np.array(DataConfig["atom_target_location"]), -1))
 
     # Average loading per site before / after rearrangement, camera frame, target outlined.
     import matplotlib.pyplot as plt
-    target_cam = np.rot90(np.array(TofExperiment.ATOM_TARGET_LOCATION), -1)
+    target_cam = np.rot90(np.array(DataConfig["atom_target_location"]), -1)
     fig, axes = plt.subplots(1, 2, figsize=(10, 4.5), constrained_layout=True)
     for ax, m, title in ((axes[0], occ, "before rearrangement"), (axes[1], occ_after, "after rearrangement")):
         im = ax.imshow(m.mean(0), vmin=0, vmax=1, cmap="viridis")
@@ -239,16 +232,16 @@ if per_shot > 1:
     plt.close(fig)   # no plt.show(): it would block the latency check below until the window is closed
 
     # Where the atoms are lost, round by round. The replay only knows the rebalance + single row pass.
-    if TofExperiment.DO_SORT and (TofExperiment.DO_Y_PASS or TofExperiment.DO_EJECT or TofExperiment.ROW_PASSES > 1):
+    if tof_config.do_sort and (tof_config.do_y_pass or TofExperiment.DO_EJECT or TofExperiment.ROW_PASSES > 1):
         print("Sort loss analysis skipped: it only replays the rebalance + a single row pass")
-    elif TofExperiment.DO_SORT:
+    elif tof_config.do_sort:
         from configuration import y_tweezer_elements
         from sort_loss_analysis import analyse_sort_loss
         try:
-            # analyse_sort_loss(occ_all, TofExperiment.ATOM_TARGET_LOCATION, out_dir, plan.total_number_of_tweezers,
-            #                   min(len(y_tweezer_elements), TofExperiment.RB_Y_TONES), TofExperiment.DO_REBALANCE)
-            analyse_sort_loss(occ_all, TofExperiment.ATOM_TARGET_LOCATION, out_dir, plan.total_number_of_tweezers,
-                              min(len(y_tweezer_elements), TofExperiment.RB_Y_TONES), TofExperiment.DO_REBALANCE,
+            # analyse_sort_loss(occ_all, DataConfig["atom_target_location"], out_dir, plan.total_number_of_tweezers,
+            #                   min(len(y_tweezer_elements), TofExperiment.RB_Y_TONES), tof_config.do_rebalance)
+            analyse_sort_loss(occ_all, DataConfig["atom_target_location"], out_dir, plan.total_number_of_tweezers,
+                              min(len(y_tweezer_elements), TofExperiment.RB_Y_TONES), tof_config.do_rebalance,
                               TofExperiment.LANE_SORT, TofExperiment.ROW_PASS_BEFORE_REBALANCE)
         except Exception as e:   # the run's data is already saved; a failed analysis must not hide that
             print(f"WARNING: sort loss analysis failed ({type(e).__name__}: {e})")
@@ -266,7 +259,7 @@ if SAVE_FRAMES and frames is not None and PNG_SHOTS:
 # Best = most target sites filled after the sort; ties -> fewest atoms left outside the target.
 if SAVE_FRAMES and frames is not None and per_shot > 1:
     import matplotlib.pyplot as plt
-    target_cam = np.rot90(np.array(TofExperiment.ATOM_TARGET_LOCATION), -1).astype(bool)   # camera frame
+    target_cam = np.rot90(np.array(DataConfig["atom_target_location"]), -1).astype(bool)   # camera frame
     filled = (occ_after.astype(bool) & target_cam).sum((1, 2))
     outside = (occ_after.astype(bool) & ~target_cam).sum((1, 2))
     best = int(np.lexsort((outside, -filled))[0])
@@ -305,24 +298,24 @@ if SAVE_FRAMES and frames is not None and per_shot > 1:
 
 # Chirp overshoot fix: measure the real per-segment gap from the chirp timestamps and write the
 # corrected computation_latency_cc_TofExperiment (used by the next run), like 03a_end_to_end_sorting.
-# if TofExperiment.DO_SORT:
+# if tof_config.do_sort:
 # The lane row pass steps its frequency and records no chirp timestamps, so there is nothing to check.
-if TofExperiment.DO_SORT and (TofExperiment.DO_EJECT or not TofExperiment.LANE_SORT):
+if tof_config.do_sort and (TofExperiment.DO_EJECT or not TofExperiment.LANE_SORT):
     from amplitude_calibration import check_tweezer_computation_latency
     from configuration import segment_length, x_tweezer_elements, y_tweezer_elements
     # Only tones that appear in the program have a t_<element> stream: without the Y-pass, the row
     # rebalance uses up to REBALANCE_MAX_MOVES Y tones and the row-pass just y_tweezer_1.
-    # n_y = len(y_tweezer_elements) if TofExperiment.DO_Y_PASS else (
-    #     max(1, TofExperiment.REBALANCE_MAX_MOVES) if TofExperiment.DO_REBALANCE else 1)
+    # n_y = len(y_tweezer_elements) if tof_config.do_y_pass else (
+    #     max(1, TofExperiment.REBALANCE_MAX_MOVES) if tof_config.do_rebalance else 1)
     # Rebalance is only in the program with SORT_ROUNDS > 1 (sort_rounds); one round = row-pass only.
-    # rebalance_on = TofExperiment.DO_REBALANCE and TofExperiment.SORT_ROUNDS > 1
-    # n_y = len(y_tweezer_elements) if TofExperiment.DO_Y_PASS else (
+    # rebalance_on = tof_config.do_rebalance and TofExperiment.SORT_ROUNDS > 1
+    # n_y = len(y_tweezer_elements) if tof_config.do_y_pass else (
     #     max(1, TofExperiment.REBALANCE_MAX_MOVES) if rebalance_on else 1)
     # Row rebalance now runs every round (also SORT_ROUNDS == 1), with up to RB_Y_TONES Y tones.
-    # n_y = len(y_tweezer_elements) if TofExperiment.DO_Y_PASS else (
-    #     min(len(y_tweezer_elements), TofExperiment.RB_Y_TONES) if TofExperiment.DO_REBALANCE else 1)
+    # n_y = len(y_tweezer_elements) if tof_config.do_y_pass else (
+    #     min(len(y_tweezer_elements), TofExperiment.RB_Y_TONES) if tof_config.do_rebalance else 1)
     # Rebalance chirps record no timestamps (timestamps=False), so only the row pass's y_tweezer_1 has a stream.
-    n_y = len(y_tweezer_elements) if TofExperiment.DO_Y_PASS else 1
+    n_y = len(y_tweezer_elements) if tof_config.do_y_pass else 1
     played_elements = x_tweezer_elements + y_tweezer_elements[:n_y]
     try:
         timestamps = fetch_job_result(job, TofExperiment.__name__, quarc.target("opx"),

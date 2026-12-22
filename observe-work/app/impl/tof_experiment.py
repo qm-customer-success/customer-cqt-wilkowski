@@ -26,10 +26,6 @@ CQT_NAA_ROOT = Path("/home/opxinterfacepc/Desktop/cqt-naa")
 SEQUENCE_PATH = Path("controller/ARTIQ/repository/scripts/tof_tweezer_sequence.py")
 
 class TofExperiment(TofExperimentBase):
-    ATOM_TARGET_LOCATION = None
-    TWEEZER_COLUMN_LOCATION = None
-    TWEEZER_ROW_LOCATION = None
-
     num_shots = yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["num_shots"]
     # Sorting rounds per shot = images per shot - 1 (ARTIQ triggers the OPX after every image but the last).
     SORT_ROUNDS = len(yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["tof_list"]) - 1
@@ -40,27 +36,17 @@ class TofExperiment(TofExperimentBase):
         + yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["pgc"]["pgc_time"]
         + yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["tweezer"]["tweezer_load"]
     )
-    # Calibration runs set these from the host script: a longer gap so each frame's
-    # pixels can be pulled before the next shot overwrites it, and no sort.
-    SHOT_GAP_CYCLES = int(200e6 / 4)   # 200 ms between shots (normal runs)
-    DO_SORT = True
-    # Y pass (sort_columns_y) before the row pass: fills the target lines from the other lines.
-    DO_Y_PASS = True
+    # Per-run settings (shot gap, sort / Y pass / rebalance on or off) are in TofExperimentConfig.
     # Row pass that leaves every leftover outside the target block (sort_rows_windowed), then throw
     # every atom not on a target off the array (eject_surplus). False -> the original sort_rows().
     DO_EJECT = False
-    # Round 2+ only (sort_rounds): off the new image, spare atoms of full target columns go sideways
-    # to columns with holes (sort_columns_rebalance, before the Y-pass), and spares of full target
-    # lines go up/down to lines with holes (sort_rows_rebalance, before the row-pass). Without this a
-    # full column's / line's extra atoms are never used. False -> exactly the original sort.
-    DO_REBALANCE = True
     # Skip the sort of a shot whose FIRST image has fewer atoms than this (the shot still runs:
     # ARTIQ's timing is fixed, so every image is still read out, just no moves). None = the number
     # of target sites (not enough atoms to fill the target); 0 = never skip.
     MIN_LOADED_ATOMS = None
     # Round 2+: row pass -> rebalance -> row pass (instead of rebalance -> row pass). The first row pass moves
     # the short lines' own spares into the target, which frees their sites in the spare columns for the
-    # rebalance to drop atoms on. Needs DO_REBALANCE, LANE_SORT and DO_EJECT = False; else the old order.
+    # rebalance to drop atoms on. Needs do_rebalance, LANE_SORT and DO_EJECT = False; else the old order.
     ROW_PASS_BEFORE_REBALANCE = False
 
     # Most atoms one rebalance batch moves per line/column. Every possible move is a separate chirp
@@ -78,7 +64,7 @@ class TofExperiment(TofExperimentBase):
     LANE_SORT = True
     LANE_SHIFT_TIME_US = 50   # time of each half-row Y shift (aside, and back); the X move keeps chirp_pulse_length
     # X tone phases, set once at the start: "optimised" = searched for the first X_TWEEZERS target columns
-    # (cached in data_local/optimised_phases.json, as aod_slm_transfer_test), "newman" = the old default.
+    # (cached in data/optimised_phases.json, as aod_slm_transfer_test), "newman" = the old default.
     X_PHASES = "optimised"
     EJECT_SITES = 2   # ejected atoms are released at least this many column spacings past the array edge
     # Simple sort (sort_one_row): only row SORT_ROW, and only these moves, (from column, to column).
@@ -241,7 +227,7 @@ class TofExperiment(TofExperimentBase):
             qm_debug(INFO, "shot start n=", self.n)
             self.observe.arm()
             qm_debug(INFO, "armed", self.n)
-            if self.DO_SORT:
+            if self.module_config.do_sort:
                 # self.aod_on()   # AOD tweezers on at the move sources before loading, so atoms load into them  (off: sort_rows ramps its own tones)
                 align()
                 qm_debug(INFO, "aod on", self.n)
@@ -267,7 +253,7 @@ class TofExperiment(TofExperimentBase):
                 qm_debug(INFO, "occupancy loaded", self.n)
                 assign(self.skip_shot, (self.plan.array_len - self.num_actions) < self._min_loaded_atoms())
                 with if_(~self.skip_shot):   # too few atoms in image 1: no moves this shot
-                    if self.DO_SORT:
+                    if self.module_config.do_sort:
                         # (Now _sort_once does run the row rebalance: the row pass right after it uses the moved atoms.)
                         # No rebalance here: with only one image pair (SORT_ROUNDS == 1) there is no
                         # next round to pick up a relocated atom, so it would just sit wherever this
@@ -283,10 +269,10 @@ class TofExperiment(TofExperimentBase):
                 align()
                 qm_debug(INFO, "frame 2 classified, empty sites=", self.num_actions)
                 self.populate_atom_locations()
-            if self.DO_SORT:
+            if self.module_config.do_sort:
                 # self.aod_off()   # off together with aod_on
                 pass
-            long_wait(self.SHOT_GAP_CYCLES, "artiq_trigger")   # a single wait() caps at ~8.6 s
+            long_wait(self.module_config.shot_gap_cycles, "artiq_trigger")   # a single wait() caps at ~8.6 s
             with stream_processing(): 
                 self.atom_location_stream.save_all("atom_location")
 
@@ -294,20 +280,14 @@ class TofExperiment(TofExperimentBase):
     def build_sort_plan(cls) -> SimpleNamespace:
         """Python-only (no QUA): target occupation and tweezer frequencies the QUA program is
         built from. The initial occupation comes from the camera capture inside `run`."""
-        from configuration import NUM_X_TWEEZERS
-
-        if cls.ATOM_TARGET_LOCATION is None or cls.TWEEZER_COLUMN_LOCATION is None or cls.TWEEZER_ROW_LOCATION is None:
-            raise RuntimeError(
-                "Set ATOM_TARGET_LOCATION, TWEEZER_COLUMN_LOCATION, and TWEEZER_ROW_LOCATION "
-                "from DataConfig before building the program"
-            )
+        from configuration import NUM_X_TWEEZERS, DataConfig
 
         total_number_of_tweezers = NUM_X_TWEEZERS
         assert total_number_of_tweezers >= 1
 
-        atom_target_list = [[int(value) for value in row] for row in cls.ATOM_TARGET_LOCATION]
-        column_IFs = [int(value) for value in cls.TWEEZER_COLUMN_LOCATION]
-        row_IFs = [int(value) for value in cls.TWEEZER_ROW_LOCATION]
+        atom_target_list = [[int(value) for value in row] for row in DataConfig["atom_target_location"]]
+        column_IFs = [int(value) for value in DataConfig["tweezer_column_location"]]
+        row_IFs = [int(value) for value in DataConfig["tweezer_row_location"]]
         nb_of_rows = len(atom_target_list)
         nb_of_cols = len(atom_target_list[0]) if nb_of_rows else 0
         if nb_of_rows == 0 or nb_of_cols == 0:
@@ -490,9 +470,9 @@ class TofExperiment(TofExperimentBase):
         """One Y-pass + row/eject-pass, off whatever occupancy is in atom_location_full_qua right
         now. Shared by the per-shot and per-round call sites so a rebalance pass can be slotted in
         between two calls without duplicating this pair."""
-        if self.DO_Y_PASS:
+        if self.module_config.do_y_pass:
             self.sort_columns_y()   # fill the target lines along Y first
-        if self.DO_REBALANCE:
+        if self.module_config.do_rebalance:
             self.sort_rows_rebalance()   # spare columns: atoms up/down into lines short of atoms, for the row pass
         if self.DO_EJECT:
             self.sort_rows_windowed()   # leftovers kept outside the target block
@@ -812,19 +792,19 @@ class TofExperiment(TofExperimentBase):
             with if_(self.round == 0):   # image 1 decides for the whole shot
                 assign(self.skip_shot, (self.plan.array_len - self.num_actions) < self._min_loaded_atoms())
             with if_(~self.skip_shot):   # too few atoms in image 1: no moves this shot, images still read
-                if self.DO_SORT:
-                    # if self.DO_REBALANCE:
+                if self.module_config.do_sort:
+                    # if self.module_config.do_rebalance:
                     # Only with the Y-pass: without it, the atoms moved sideways here stay on non-target lines.
-                    if self.DO_REBALANCE and self.DO_Y_PASS:
+                    if self.module_config.do_rebalance and self.module_config.do_y_pass:
                         # From round 2 on, off the image just taken (what the previous sort actually
                         # achieved): spares of full columns go sideways to columns with holes; the
                         # Y-pass below pulls them in.
                         with if_(self.round > 0):
                             self.sort_columns_rebalance()
-                    if self.DO_Y_PASS:
+                    if self.module_config.do_y_pass:
                         self.sort_columns_y()
                         qm_debug(INFO, "y pass done", self.round)
-                    if self.ROW_PASS_BEFORE_REBALANCE and self.DO_REBALANCE and self.LANE_SORT and not self.DO_EJECT:
+                    if self.ROW_PASS_BEFORE_REBALANCE and self.module_config.do_rebalance and self.LANE_SORT and not self.DO_EJECT:
                         # Round 1: one row pass. Round 2+: row pass, rebalance, row pass. A QUA loop, so the
                         # row pass is in the program once (a second copy would make it compile much slower).
                         assign(self.rb_passes, 1)
@@ -835,7 +815,7 @@ class TofExperiment(TofExperimentBase):
                                 self.sort_rows_rebalance()
                             self._row_pass()
                     else:
-                        if self.DO_REBALANCE:
+                        if self.module_config.do_rebalance:
                             # Spares of full target lines go up/down to lines with holes; the row-pass
                             # below pushes them in.
                             # with if_(self.round > 0):

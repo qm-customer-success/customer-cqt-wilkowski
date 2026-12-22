@@ -752,7 +752,7 @@ def run_on_hardware() -> None:
     finally:
         job.stop()
 
-    out_dir = default_output_dir(__file__)   # data_local/YYYYMMDD/HHMMSS_aod_slm_transfer_test/
+    out_dir = default_output_dir(__file__)   # data/YYYYMMDD/HHMMSS_aod_slm_transfer_test/
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "scan.json").write_text(json.dumps(scan, indent=1))   # lets --analyse redo this run later
     if frames is not None:

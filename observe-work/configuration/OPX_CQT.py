@@ -176,13 +176,13 @@ number_of_segments = chirp_pulse_length // segment_length
 readout_len = chirp_pulse_length + (rampup_length + rampdown_length) * 2
 
 def make_run_dir(label: str) -> Path:
-    """Create ``data_local/YYYYMMDD/HHMMSS_<label>/`` for one collection."""
+    """Create ``data/YYYYMMDD/HHMMSS_<label>/`` for one collection."""
     from datetime import datetime
 
     now = datetime.now()
     run_dir = (
         Path(__file__).resolve().parent.parent
-        / "data_local"
+        / "data"
         / now.strftime("%Y%m%d")
         / f"{now.strftime('%H%M%S')}_{label}"
     )

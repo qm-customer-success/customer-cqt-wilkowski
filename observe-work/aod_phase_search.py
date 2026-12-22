@@ -92,7 +92,7 @@ def run_with_phases(phases):
     started = time.time()
     env = {**os.environ, "SLM_PHASES": ",".join(f"{p:.6f}" for p in phases)}
     subprocess.run([sys.executable, "aod_slm_transfer_test.py"], cwd=HERE, env=env, check=True)
-    runs = [p for p in (HERE / "data_local").glob("*/*_aod_slm_transfer_test") if p.stat().st_mtime > started]
+    runs = [p for p in (HERE / "data").glob("*/*_aod_slm_transfer_test") if p.stat().st_mtime > started]
     if not runs:
         raise RuntimeError("the run finished but wrote no run folder")
     run_dir = max(runs, key=lambda p: p.stat().st_mtime)
@@ -122,7 +122,7 @@ def main() -> None:
     runs_total = len(candidates) + REFINE_STEPS
     print(f"{runs_total} runs x {num_shots} shots ~ {runs_total * (num_shots * SECONDS_PER_SHOT + 60) / 60:.0f} min")
 
-    log_path = HERE / "data_local" / time.strftime("%Y%m%d") / f"{time.strftime('%H%M%S')}_phase_search.json"
+    log_path = HERE / "data" / time.strftime("%Y%m%d") / f"{time.strftime('%H%M%S')}_phase_search.json"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log = []
 

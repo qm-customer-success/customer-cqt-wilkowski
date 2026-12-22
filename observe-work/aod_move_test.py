@@ -197,7 +197,7 @@ try:
 finally:
     job.stop()
 
-out_dir = default_output_dir(__file__)   # data_local/YYYYMMDD/HHMMSS_aod_move_test/
+out_dir = default_output_dir(__file__)   # data/YYYYMMDD/HHMMSS_aod_move_test/
 out_dir.mkdir(parents=True, exist_ok=True)
 if frames is not None:
     save_frames(frames, out_dir / "frames")              # odd = before the chirp, even = after
