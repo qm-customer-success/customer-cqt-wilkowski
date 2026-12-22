@@ -16,14 +16,10 @@ from generated.qua.modules.aod_move_experiment import AodMoveExperiment as AodMo
 from qm.qua import Cast, align, assign, declare, fixed, for_, frame_rotation_2pi, play, ramp_to_zero, update_frequency, wait, wait_for_trigger, while_
 from qm_runtime.qua.debug import INFO, qm_debug
 from qua_macros.long_wait import long_wait
-# from configuration import X_TONE_AMPLITUDE as x_amp, Y_TONE_AMPLITUDE as y_amp
 
 
 PARAMS_YAML_PATH = Path("experiments/tof_tweezer/tof_tweezer_sequence.yaml")
 CQT_NAA_ROOT = Path("/home/opxinterfacepc/Desktop/cqt-naa")
-config = Path("/home/opxinterfacepc/Desktop/customer-cqt-wilkowski/observe-work/configuration/OPX_CQT.py")
-x_amp = 0.07
-y_amp = 0.1
 
 class AodMoveExperiment(AodMoveExperimentBase):
     # ARTIQ runs this many shots, so the OPX loops the same number.

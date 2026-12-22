@@ -8,26 +8,30 @@ brings the most atoms back to the SLM.
   Stage 2: REFINE_STEPS small random changes to the best set, each kept only if the worst column improves.
 Score = lowest, over the columns, of (atoms back in the SLM / atoms loaded), taken at its 1-sigma lower bound so a
 column with few atoms cannot look perfect by luck. Nothing is written into the settings: at the end it prints the
-best set to paste into PHASES = [...] in app/impl/aod_slm_transfer_experiment.py.
+best set to paste into PHASES = [...] in cqt/impl/aod_slm_transfer_experiment.py.
 
 Before running: ROUND_TRIP = True, one offset (OFFSETS_X_KHZ = [best dx], OFFSETS_Y_KHZ = [best dy]),
 tof_list with 3 entries, wait_for_opx: true, num_shots 30-50 in the ARTIQ yaml.
 
-    uv run python aod_phase_search.py
+    uv run python cqt/aod_phase_search.py
 """
 
-import json
 import os
-import subprocess
 import sys
-import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+os.environ["CURRENT_ENV"] = "CQT"  # hardware for configuration/
+
+import json
+import subprocess
+import time
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE / ".quarc" / "build"))
-from app.impl.aod_slm_transfer_experiment import (COLS, OFFSETS_X_KHZ, OFFSETS_Y_KHZ, ROUND_TRIP,  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / ".quarc" / "build"))
+from cqt.impl.aod_slm_transfer_experiment import (COLS, OFFSETS_X_KHZ, OFFSETS_Y_KHZ, ROUND_TRIP,  # noqa: E402
                                                   cached_optimised_phases_2pi, multitone_peak,
                                                   optimised_phases_2pi)
 from configuration import DataConfig, newman_phases_2pi  # noqa: E402
@@ -91,8 +95,8 @@ def run_with_phases(phases):
     """One round-trip run with these phases (fresh process). Returns (loaded, returned) per column and the run dir."""
     started = time.time()
     env = {**os.environ, "SLM_PHASES": ",".join(f"{p:.6f}" for p in phases)}
-    subprocess.run([sys.executable, "aod_slm_transfer_test.py"], cwd=HERE, env=env, check=True)
-    runs = [p for p in (HERE / "data").glob("*/*_aod_slm_transfer_test") if p.stat().st_mtime > started]
+    subprocess.run([sys.executable, "cqt/aod_slm_transfer_test.py"], cwd=ROOT, env=env, check=True)
+    runs = [p for p in (ROOT / "data").glob("*/*_aod_slm_transfer_test") if p.stat().st_mtime > started]
     if not runs:
         raise RuntimeError("the run finished but wrote no run folder")
     run_dir = max(runs, key=lambda p: p.stat().st_mtime)
@@ -102,7 +106,7 @@ def run_with_phases(phases):
 
 def main() -> None:
     if not ROUND_TRIP:
-        sys.exit("Set ROUND_TRIP = True in app/impl/aod_slm_transfer_experiment.py: the score is the round trip.")
+        sys.exit("Set ROUND_TRIP = True in cqt/impl/aod_slm_transfer_experiment.py: the score is the round trip.")
     if len(OFFSETS_X_KHZ) * len(OFFSETS_Y_KHZ) > 1:
         print("Note: more than one offset per run; every phase set is scored over all of them together.")
     import yaml
@@ -122,7 +126,7 @@ def main() -> None:
     runs_total = len(candidates) + REFINE_STEPS
     print(f"{runs_total} runs x {num_shots} shots ~ {runs_total * (num_shots * SECONDS_PER_SHOT + 60) / 60:.0f} min")
 
-    log_path = HERE / "data" / time.strftime("%Y%m%d") / f"{time.strftime('%H%M%S')}_phase_search.json"
+    log_path = ROOT / "data" / time.strftime("%Y%m%d") / f"{time.strftime('%H%M%S')}_phase_search.json"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log = []
 
@@ -152,7 +156,7 @@ def main() -> None:
             best_name, best_ph, best_score = f"refine {step + 1}", ph, score
 
     print(f"\nBest: '{best_name}', worst-column score {best_score:.2f}. Log: {log_path}")
-    print("Put it into app/impl/aod_slm_transfer_experiment.py:")
+    print("Put it into cqt/impl/aod_slm_transfer_experiment.py:")
     print(f"PHASES = {[round(float(p), 4) for p in best_ph]}")
     print("Then confirm with a longer run (num_shots ~100): the search used few shots per set.")
 

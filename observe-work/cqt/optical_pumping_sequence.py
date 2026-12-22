@@ -4,9 +4,14 @@ Deploys OpticalPumpingImage on the OPX, then submits ARTIQ's scripts/optical_pum
 Saves both occupancy maps of every shot, the camera frames and before/after + survival plots.
 """
 
-import importlib
+import os
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+os.environ["CURRENT_ENV"] = "CQT"  # hardware for configuration/
+
+import importlib
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -21,10 +26,10 @@ SAVE_FRAMES = True   # pull every camera frame to the PC and save it
 PNG_SHOTS = 10       # PNGs (frame + classifier overlay) of this many shots; 0 = none
 
 root = CURRENT_DIR
-import app                      # registers the contracts in app/modules/
+import app, cqt                 # registers the contracts in app/modules/ and cqt/modules/
 quarc.build(root)               # generates OpticalPumpingImageBase
 sys.path.insert(0, str(root)); sys.path.insert(0, str(root / ".quarc" / "build"))
-from app.impl.optical_pumping_image import PARAMS, OpticalPumpingImage, scan_points
+from cqt.impl.optical_pumping_image import PARAMS, OpticalPumpingImage, scan_points
 
 # Without these the OPX and ARTIQ shots do not line up: stop before anything is deployed.
 if not PARAMS["op_scan"]["op_only"]:

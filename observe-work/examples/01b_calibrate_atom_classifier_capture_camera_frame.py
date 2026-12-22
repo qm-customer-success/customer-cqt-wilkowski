@@ -1,8 +1,12 @@
 # %%
 from __future__ import annotations
 
-import os
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+
+import os
 
 import matplotlib
 from shared import (
@@ -46,7 +50,7 @@ calibrate_atom_classifier(
     rng_seed=RNG_SEED,
     reference_frame_idx=REFERENCE_FRAME_IDX,
     use_cropped_reference=USE_CROPPED_REFERENCE,
-    output_dir=OUTPUT_DIR,
+    output_dir=CURRENT_DIR / OUTPUT_DIR,
 )
 
 if input("Accept calibration bundle? (y/n)").lower() == "y":

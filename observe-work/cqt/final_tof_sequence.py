@@ -1,3 +1,10 @@
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+os.environ["CURRENT_ENV"] = "CQT"  # hardware for configuration/
+
 import quarc
 import numpy as np
 import yaml
@@ -7,9 +14,7 @@ from shared import (CURRENT_DIR, DataConfig, default_output_dir, camera_config, 
                     calibration_patch_size, capture_frames_async, save_frames, calibrate_atom_classifier,
                     print_frame_timing, plot_frames, plot_frame)
 import importlib
-import sys
 import time
-from pathlib import Path
 
 CQT_NAA_ROOT = Path("/home/opxinterfacepc/Desktop/cqt-naa")
 PARAMS_YAML_PATH = Path("experiments/tof_tweezer/tof_tweezer_sequence.yaml")
@@ -58,8 +63,8 @@ def _start_artiq_sequence(runner_path) -> None:
 
 
 root = CURRENT_DIR
-import app                      # registers the contracts in app/modules/
-quarc.build(root)               # generates TofExperimentBase from app/modules/tof_experiment.py
+import app, cqt                 # registers the contracts in app/modules/ and cqt/modules/
+quarc.build(root)               # generates TofExperimentBase from cqt/modules/tof_experiment.py
 sys.path.insert(0, str(root)); sys.path.insert(0, str(root / ".quarc" / "build"))
 
 # patch_size = calibration_patch_size(DataConfig["calibration_bundle_dir"])
@@ -83,8 +88,9 @@ observe = quarc.module(Observe, target="opc",  # "local" has no OPNIC transport
                                planner_config=planner_cfg, enable_latency_tracking=True,
                                capture_last_frame=True))  # lets the host pull each frame's pixels
 
-from app.impl.tof_experiment import TofExperiment
-from app.modules.tof_experiment import TofExperimentConfig
+from cqt.impl.tof_experiment import TofExperiment
+from cqt.modules.tof_experiment import TofExperimentConfig
+from cqt.tweezer_info import save_tweezer_info_txt
 
 # The Y-pass and rebalance only work on a filled rectangular target; any other shape (e.g. "CQT") runs
 # the row-pass only. Switch back to the block: copy atom_target_location_block7x7 in DATA_CONFIG_CQT.json.
@@ -173,6 +179,7 @@ if CALIBRATE:
         grid_cols=CALIBRATION_GRID[1] if CALIBRATION_GRID else DataConfig.get("grid_cols", None),
         output_dir=CALIBRATION_BUNDLE_DIR,
     )
+    save_tweezer_info_txt(CALIBRATION_BUNDLE_DIR)
     if input("Accept calibration bundle? (y/n) ").lower() == "y":
         DataConfig["calibration_bundle_dir"] = str(CALIBRATION_BUNDLE_DIR)
         DataConfig.save()
@@ -246,7 +253,7 @@ if per_shot > 1:
         print("Sort loss analysis skipped: it only replays the rebalance + a single row pass")
     elif tof_config.do_sort:
         from configuration import y_tweezer_elements
-        from sort_loss_analysis import analyse_sort_loss
+        from cqt.analysis.sort_loss_analysis import analyse_sort_loss
         try:
             # analyse_sort_loss(occ_all, DataConfig["atom_target_location"], out_dir, plan.total_number_of_tweezers,
             #                   min(len(y_tweezer_elements), TofExperiment.RB_Y_TONES), tof_config.do_rebalance)

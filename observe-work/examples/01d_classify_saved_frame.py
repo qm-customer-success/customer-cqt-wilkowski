@@ -4,12 +4,16 @@ calibration bundle. No camera, no OPX -- just load_frame + classify_frames + plo
 on a file already on disk.
 
 Usage:
-    uv run 01d_classify_saved_frame.py /path/to/frame.tiff
+    uv run examples/01d_classify_saved_frame.py /path/to/frame.tiff
 """
 from __future__ import annotations
 
-import argparse
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+
+import argparse
 
 from shared import DataConfig, classify_frames, default_output_dir, load_frame, plot_frames
 

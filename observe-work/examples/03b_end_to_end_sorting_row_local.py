@@ -8,8 +8,12 @@ groups each row's moves onto parallel X tweezers (with Y held at the row IF) and
 one loopback ADC trace per row, bracketed by before/after camera frames.
 """
 
-import argparse
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+
+import argparse
 
 import numpy as np
 import quarc

@@ -12,16 +12,7 @@ from pathlib import Path
 import yaml
 import numpy as np
 from qualang_tools.units import unit
-# from app.impl.aod_move_experiment import x_amp as X_TONE_AMPLITUDE, y_amp as Y_TONE_AMPLITUDE
-# Read x_amp / y_amp out of aod_move_experiment.py as text: importing that file would import this
-# config again before it has finished loading (circular import -> "cannot import name DataConfig").
-import ast
-_aod_file = Path(__file__).resolve().parent.parent / "app" / "impl" / "aod_move_experiment.py"
-_aod_amps = {node.targets[0].id: ast.literal_eval(node.value)
-             for node in ast.parse(_aod_file.read_text()).body
-             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
-             and node.targets[0].id in ("x_amp", "y_amp")}
-X_TONE_AMPLITUDE, Y_TONE_AMPLITUDE = _aod_amps["x_amp"], _aod_amps["y_amp"]
+X_TONE_AMPLITUDE, Y_TONE_AMPLITUDE = 0.07, 0.1  # V per tone
 # aod_slm_transfer_test.py sets its own amplitudes through these, for its own run only.
 import os
 X_TONE_AMPLITUDE = float(os.environ.get("AOD_X_TONE_AMPLITUDE", X_TONE_AMPLITUDE))
@@ -181,7 +172,7 @@ def make_run_dir(label: str) -> Path:
 
     now = datetime.now()
     run_dir = (
-        Path(__file__).resolve().parent.parent
+        Path(__file__).resolve().parents[2]
         / "data"
         / now.strftime("%Y%m%d")
         / f"{now.strftime('%H%M%S')}_{label}"

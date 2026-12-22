@@ -10,17 +10,21 @@ fitted (rough: few atoms per site) and plotted, to show sites the AOD cannot rea
 Repeats around the corrected grid; a top beyond the scan edge is walked towards. Stops by itself when every
 column and row is within TOLERANCE_KHZ (nothing written if it already was), or when the data can't be trusted.
 
-    python aod_slm_alignment_loop.py
+    python cqt/aod_slm_alignment_loop.py
 """
 
-import json
 import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+os.environ["CURRENT_ENV"] = "CQT"  # hardware for configuration/
+
+import json
 import shutil
 import subprocess
-import sys
 import time
 import warnings
-from pathlib import Path
 
 import numpy as np
 import yaml
@@ -29,7 +33,7 @@ from aod_slm_transfer_test import COLS, ROW, fit_peak
 from configuration import DATA_CONFIG_PATH, Config
 
 warnings.filterwarnings("ignore", category=OptimizeWarning)   # sparse per-site maps: the centre is all we use
-HERE = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 ARTIQ_YAML = Path("/home/opxinterfacepc/Desktop/cqt-naa/experiments/tof_tweezer/tof_tweezer_sequence.yaml")
 # Full raster (33 scans, ~4.4 h per round), every column corrected on its own:
 # SCAN_ROWS = list(range(11))                                       # top to bottom, every row
@@ -69,8 +73,8 @@ def run_scan(row, cols) -> Path:
     """One pickup scan of sites (row, cols) in a fresh process (OPX_CQT.py reads the grid at import)."""
     started = time.time()
     env = {**os.environ, "SLM_ALIGN_ROW": str(row), "SLM_ALIGN_COLS": ",".join(map(str, cols))}
-    subprocess.run([sys.executable, "aod_slm_transfer_test.py"], cwd=HERE, env=env, check=True)
-    runs = [p for p in (HERE / "data").glob("*/*_aod_slm_transfer_test") if p.stat().st_mtime > started]
+    subprocess.run([sys.executable, "cqt/aod_slm_transfer_test.py"], cwd=ROOT, env=env, check=True)
+    runs = [p for p in (ROOT / "data").glob("*/*_aod_slm_transfer_test") if p.stat().st_mtime > started]
     if not runs:
         raise RuntimeError("the scan finished but wrote no run folder")
     return max(runs, key=lambda p: p.stat().st_mtime)
@@ -154,7 +158,7 @@ def main() -> None:
             return
 
         site = np.array([[best_offset(L[r, c], P[r, c], xs, ys)[:2] for c in range(n_cols)] for r in range(n_rows)])
-        out = HERE / "data" / time.strftime("%Y%m%d") / f"{time.strftime('%H%M%S')}_slm_alignment_round{round_no}"
+        out = ROOT / "data" / time.strftime("%Y%m%d") / f"{time.strftime('%H%M%S')}_slm_alignment_round{round_no}"
         out.mkdir(parents=True, exist_ok=True)
         np.savez(out / "site_counts.npz", loaded=L, picked=P, col_err=col_err, row_err=row_err, site_best=site)
         plot_sites(site[:, :, 0], site[:, :, 1], out / "site_offsets.png")

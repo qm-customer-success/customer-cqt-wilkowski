@@ -1,7 +1,7 @@
 """Where the atoms are lost in the full TOF sort (final_tof_sequence.py).
 
 The OPX does not report its moves, so this replays them from each image: sort_rows_rebalance (spare atoms along
-Y) then sort_rows (first N atoms of a line onto its first N targets), the same logic as app/impl/tof_experiment.py.
+Y) then sort_rows (first N atoms of a line onto its first N targets), the same logic as cqt/impl/tof_experiment.py.
 Each atom's expected position is then compared with the next image. Works in the AOD frame: AOD (r, c) is
 camera / classifier (c, n-1-r).
 """

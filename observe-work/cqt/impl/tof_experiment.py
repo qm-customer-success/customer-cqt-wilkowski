@@ -11,11 +11,11 @@ from qm.qua import Cast, fixed, ramp_to_zero, update_frequency
 from qm.qua import Math, else_
 from qm_runtime.qua.debug import INFO, qm_debug
 from qua_macros.array_sorting_macros import assign_tweezers_to_atoms, find_number_of_tweezers, get_current_row
-from qua_macros.array_sorting_macros import get_current_row_aod
+from cqt.qua_macros.array_sorting_macros import get_current_row_aod
 from configuration import (NUM_X_TWEEZERS, all_tweezer_elements, number_of_segments, segment_length,
                            x_tweezer_elements, x_tweezer_phases, y_tweezer_elements, y_tweezer_phases)
 
-from qua_macros.minimal_jerk_cqt import play_minimal_jerk_chirp
+from cqt.qua_macros.minimal_jerk_cqt import play_minimal_jerk_chirp
 from amplitude_calibration import load_xy_amp_calibration
 
 from qua_macros.long_wait import long_wait
@@ -210,7 +210,7 @@ class TofExperiment(TofExperimentBase):
         #     frame_rotation_2pi(float(x_tweezer_phases[index]), element)
         x_phases = x_tweezer_phases
         if self.X_PHASES == "optimised":
-            from app.impl.aod_slm_transfer_experiment import cached_optimised_phases_2pi, multitone_peak
+            from cqt.impl.aod_slm_transfer_experiment import cached_optimised_phases_2pi, multitone_peak
             # the comb a full batch drops onto: tone k on target column c0 + k
             c0 = min(c for row in self.plan.atom_target_list for c, t in enumerate(row) if t)
             freqs = self.plan.column_IFs[c0:c0 + len(x_tweezer_elements)]

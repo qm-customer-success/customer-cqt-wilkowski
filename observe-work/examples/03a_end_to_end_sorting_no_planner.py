@@ -10,8 +10,12 @@ spectrograms, computation-latency check) now runs as the `SortingExperiment` qua
 the same way `02a_occupation_transfer.py` brackets `ReadoutExperiment` with two frames.
 """
 
-import argparse
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+
+import argparse
 
 import numpy as np
 import quarc

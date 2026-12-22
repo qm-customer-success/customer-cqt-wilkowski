@@ -1,9 +1,12 @@
 # %%
 #! %load_ext autoreload
 #! %autoreload 2
+import sys
 from pathlib import Path
 
-from shared import DataConfig, calibrate_atom_classifier
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+
+from shared import CURRENT_DIR, DataConfig, calibrate_atom_classifier
 
 MAX_IMAGES = 200
 IMAGE_DIR = DataConfig["calibration_frames_dir"]
@@ -24,7 +27,7 @@ calibrate_atom_classifier(
     rng_seed=RNG_SEED,
     reference_frame_idx=REFERENCE_FRAME_IDX,
     use_cropped_reference=USE_CROPPED_REFERENCE,
-    output_dir=OUTPUT_DIR,
+    output_dir=CURRENT_DIR / OUTPUT_DIR,
 )
 
 DataConfig["calibration_bundle_dir"] = str(OUTPUT_DIR)

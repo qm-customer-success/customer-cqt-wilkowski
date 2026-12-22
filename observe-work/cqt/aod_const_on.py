@@ -6,6 +6,12 @@ the OPX outputs (X: LF-FEM slot 5 port 3, Y: slot 1 port 4) while it runs:
   nothing seen     -> check the RF amplifier (power, enable/interlock), cables, AOD driver, beam path.
 """
 import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+os.environ["CURRENT_ENV"] = "CQT"  # hardware for configuration/
+
 import time
 
 # This test only: X tone at 0.45 V, same as Y (one tone, so no multi-tone sum). Set before configuration is imported.

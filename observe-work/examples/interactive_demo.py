@@ -6,15 +6,18 @@ and records the server-confirmed order and timestamps.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+
 import argparse
 import os
 import select
-import sys
 import termios
 import threading
 import time
 import tty
-from pathlib import Path
 
 import quarc
 
@@ -76,7 +79,7 @@ def main() -> None:
     parser.add_argument("--duration", type=int, default=60, help="Run duration in seconds (default: 60)")
     args = parser.parse_args()
 
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parents[1]
     quarc.build(root)
 
     demo = quarc.module(InteractiveDemo, target=args.opx)

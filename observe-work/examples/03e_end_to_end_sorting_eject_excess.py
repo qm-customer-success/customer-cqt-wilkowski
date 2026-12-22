@@ -13,8 +13,12 @@ move, in the same action stream, so the QUA program is unchanged. The final came
 report how many atoms are left off the target and the reservoir.
 """
 
-import argparse
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+
+import argparse
 
 import numpy as np
 import quarc

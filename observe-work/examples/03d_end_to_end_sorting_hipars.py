@@ -9,8 +9,12 @@ own half-step tone coordinate simultaneously in O(1) and plays synchronized mult
 minimal-jerk chirps, bracketed by before/after camera frames.
 """
 
-import argparse
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+
+import argparse
 
 import numpy as np
 import quarc

@@ -5,9 +5,14 @@ shot: frame 1 ready, shot done). Saves both frames of every shot plus PNGs. Set 
 AodMoveExperiment.ROW / START_COL / END_COL below (indices into DATA_CONFIG).
 """
 
-import importlib
+import os
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+os.environ["CURRENT_ENV"] = "CQT"  # hardware for configuration/
+
+import importlib
 
 import quarc
 from quarc_observe import ConditionalLoadConfig, MatchedFilterConfig, Observe, ObserveModuleConfig
@@ -160,7 +165,7 @@ def plot_survival_spots(frames, out_dir) -> None:
 
 
 root = CURRENT_DIR
-import app                   # registers the contracts in app/modules/
+import app, cqt              # registers the contracts in app/modules/ and cqt/modules/
 quarc.build(root)
 sys.path.insert(0, str(root)); sys.path.insert(0, str(root / ".quarc" / "build"))
 
@@ -173,9 +178,9 @@ observe = quarc.module(Observe, target="opc",
                                planner_config=ConditionalLoadConfig(), enable_latency_tracking=True,
                                capture_last_frame=True))
 
-from app.impl.aod_move_experiment import AodMoveExperiment
+from cqt.impl.aod_move_experiment import AodMoveExperiment
 
-# ROW, START_COLS and SHIFT_ROWS are set in app/impl/aod_move_experiment.py (only there).
+# ROW, START_COLS and SHIFT_ROWS are set in cqt/impl/aod_move_experiment.py (only there).
 experiment = quarc.module(AodMoveExperiment, observe=observe, target="opx")
 print(f"AOD tweezers: columns {AodMoveExperiment.START_COLS}, row {AodMoveExperiment.ROW} -> "
       f"{AodMoveExperiment.ROW + AodMoveExperiment.SHIFT_ROWS}")

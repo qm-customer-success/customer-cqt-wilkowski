@@ -13,6 +13,9 @@ executed moves on the initial occupation instead.
 """
 
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
 
 import numpy as np
 import quarc

@@ -1,8 +1,13 @@
+import os
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
+os.environ["CURRENT_ENV"] = "CQT"  # hardware for configuration/
+
 import yaml
 import importlib
-from configuration_artiq import *
+from cqt.configuration.configuration_artiq import *
 from qm import LoopbackInterface, QuantumMachinesManager, SimulationConfig
 from qm.qua import *
 from shared import capture_frames, default_output_dir, parse_capture_args, plot_frames, save_frames

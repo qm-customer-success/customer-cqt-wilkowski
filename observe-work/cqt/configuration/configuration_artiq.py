@@ -58,7 +58,7 @@ cluster_name = "Cluster_1"
 qop_port = None
 
 # Path to save data
-save_dir = Path(__file__).parent.resolve() / "Data"
+save_dir = Path(__file__).resolve().parents[2] / "Data"
 save_dir.mkdir(exist_ok=True)
 
 default_additional_files = {
