@@ -72,6 +72,28 @@ def select_grid(all_positions, image_center, a_row, a_col, *, n_rows, n_cols):
     return np.rint(np.vstack(chosen)).astype(np.int32)
 
 
+def refine_lattice(all_positions, image_center, a_row, a_col):
+    """Refit the lattice steps on all peaks, growing outwards from the centre.
+
+    compute_lattice_vectors can be 1-2 px off per step, which puts the outer peaks
+    of a large grid one site off. Each ring is indexed with the steps fitted so far.
+    """
+    positions = np.asarray(all_positions, dtype=float)
+    origin = positions[int(np.argmin(np.linalg.norm(positions - image_center, axis=1)))]
+    basis = np.column_stack([a_row, a_col])
+    for radius in (2.5, 4, 6, 9, 13, np.inf):  # in lattice sites
+        spacing = 0.5 * (np.linalg.norm(basis[:, 0]) + np.linalg.norm(basis[:, 1]))
+        ij = np.rint(np.linalg.solve(basis, (positions - origin).T).T)
+        residual = np.linalg.norm(positions - origin - ij @ basis.T, axis=1)
+        use = (np.linalg.norm(positions - origin, axis=1) < radius * spacing) & (residual < 0.3 * spacing)
+        design = np.column_stack([np.ones(use.sum()), ij[use]])
+        if np.linalg.matrix_rank(design) < 3:  # too few peaks in this ring to fix both steps
+            continue
+        coef, *_ = np.linalg.lstsq(design, positions[use], rcond=None)
+        origin, basis = coef[0], coef[1:].T
+    return basis[:, 0], basis[:, 1]
+
+
 def calibrate_atom_classifier(
     image_dir,
     grid_rows=None,
@@ -118,6 +140,7 @@ def calibrate_atom_classifier(
         a_row = -a_row
     if a_col[1] < 0:
         a_col = -a_col
+    a_row, a_col = refine_lattice(all_positions, image_center, a_row, a_col)
     spacing = int(round(0.5 * (np.linalg.norm(a_row) + np.linalg.norm(a_col))))
     # extract_patches slices with round(center ± spacing/2). An odd spacing
     # lands on .5 and comes back one pixel short.
