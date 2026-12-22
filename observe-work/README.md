@@ -2,7 +2,7 @@
 
 Host scripts for a tweezer-array experiment: camera capture and atom classification through quarc-observe, and row-by-row sorting on the OPX with frequency-dependent AOD amplitude compensation.
 
-QUA programs live in `app/` and are built with `quarc`. The numbered scripts in this directory are the host side: they set `configuration/DATA_CONFIG.json`, deploy a module, and save plots under `data/`.
+QUA programs live in `app/` and are built with `quarc`. The numbered scripts in `examples/` are the host side: they set `configuration/DATA_CONFIG.json`, deploy a module, and save plots under `data/`.
 
 ## Setup
 
@@ -12,7 +12,7 @@ Python 3.11–3.14. Dependencies are in `pyproject.toml`. `quarc-observe` is ins
 uv sync
 ```
 
-The Observe C++ handler ships inside the `quarc-observe` wheel. `quarc.toml` pulls it in with `configs = ["quarc_observe", "app"]`.
+The Observe C++ handler ships inside the `quarc-observe` wheel. `quarc.toml` pulls it in with `configs = ["quarc_observe", "app"]` (plus `"cqt"` in the CQT repo).
 
 `quarc build` writes generated code into `.quarc/build/`. Do not edit that tree. Implementations under `app/impl/` are written once and then left for you to change.
 
@@ -28,10 +28,11 @@ quarc target list
 
 | Path | Role |
 | --- | --- |
-| `00*.py`, `01*.py`, `02*.py`, `03*.py` | Host scripts, in the order below |
+| `examples/` | Numbered host scripts, in the order below, and `interactive_demo.py` |
+| `cqt/` | CQT's experiments and hardware configuration (CQT repo only), see `cqt/README.md` |
 | `amplitude_*.py` | Measure, fit, and check the AOD compensation polynomials |
 | `app/` | Quarc package: module contracts in `modules/`, QUA in `impl/` |
-| `configuration/` | OPX config (`opx.py`), `DATA_CONFIG.json`, `TELEDYNE_CONFIG.json`, amplitude CSVs |
+| `configuration/` | OPX config (`opx.py`), `DATA_CONFIG.json`, `TELEDYNE_CONFIG.json`, amplitude CSVs. `CURRENT_ENV` picks the hardware: `QM` (default) or `CQT` |
 | `qua_macros/` | Minimal-jerk chirps, row-sorting helpers, external trigger |
 | `shared.py` | Capture arguments, frame I/O, classifier calibration, plot helpers |
 | `readout_analysis.py` | Detector ADC traces, spectrograms, and the sorting figure |
@@ -47,12 +48,12 @@ Camera scripts take an optional camera name, `mock` (default) or `teledyne`, plu
 3. `00c_calibrate_atom_classifier.py` fits the classifier on frames already on disk. `01b_calibrate_atom_classifier_capture_camera_frame.py` captures, then fits. Both record `calibration_bundle_dir` in `DATA_CONFIG.json`.
 4. `01c_classify_capture_camera_frame.py` captures one or more frames and classifies them with that bundle.
 5. `02a_occupation_transfer.py` runs `ReadoutExperiment`: a camera frame, the QUA readout, then another frame.
-6. `03a_end_to_end_sorting.py` runs `SortingExperiment`: a frame, row-by-row left compression with minimal-jerk chirps, then a second frame. Loopback readout is on by default. `--trigger_mode` is `0` (start immediately), `1` (wait for an external trigger), or `2` (pulse the digital output wired to that trigger).
+6. `03a_end_to_end_sorting_no_planner.py` runs `SortingExperiment`: a frame, row-by-row left compression with minimal-jerk chirps, then a second frame. Loopback readout is on by default. `--trigger_mode` is `0` (start immediately), `1` (wait for an external trigger), or `2` (pulse the digital output wired to that trigger). `03b` to `03f` are variants of it: row-local planner, sorting planner, HiPARS, ejecting excess atoms, and changing the target.
 
 ```bash
-uv run python 00a_setup_data_config.py
-uv run python 01a_capture_camera_frame.py teledyne --opc opc
-uv run python 03a_end_to_end_sorting.py --opx opx --opc opc
+uv run python examples/00a_setup_data_config.py
+uv run python examples/01a_capture_camera_frame.py teledyne --opc opc
+uv run python examples/03a_end_to_end_sorting_no_planner.py --opx opx --opc opc
 ```
 
 ## OPX loopback
