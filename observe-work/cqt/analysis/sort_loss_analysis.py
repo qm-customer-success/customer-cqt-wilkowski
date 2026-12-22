@@ -84,7 +84,6 @@ def replay_round(occ, target, x_tones, y_tones, do_rebalance, lane=False, pre_ro
                 grid[d, c] = True
                 at[a["pos"]] = a
 
-    # moved_lines = set()
     moved_lines = set(pre_lines)
     for r in range(n):   # sort_rows
         cols, targets = np.flatnonzero(grid[r]), np.flatnonzero(target[r])
@@ -161,7 +160,6 @@ def analyse_sort_loss(occ_all, target, out_dir, x_tones, y_tones, do_rebalance, 
         tones = collections.defaultdict(lambda: [0, 0])
         appeared = 0
         for shot in occ_all:
-            # atoms, lines = replay_round(to_aod(shot[k]), target, x_tones, y_tones, do_rebalance, lane)
             # The OPX skips the row rebalance in round 1 (sort_rounds: if_(round > 0)), so the replay does too.
             atoms, lines = replay_round(to_aod(shot[k]), target, x_tones, y_tones, do_rebalance and k > 0, lane,
                                         pre_row)

@@ -23,15 +23,6 @@ PARAMS_YAML_PATH = Path("experiments/tof_tweezer/tof_tweezer_sequence.yaml")
 # then build a new classifier bundle from this run's own frames.
 CALIBRATE = False #True = build a new calibration bundle from this run's frames, then exit
 CALIBRATION_GAP_S = 0.2                     # > pixel-pull time (10-30 s measured in this repo)
-# CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof"
-# 21x21 SLM array: own folder, so the 11x11 bundle (calibration_bundle_tof) is not overwritten.
-# CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof_21x21"
-# CALIBRATION_GRID = (21, 21)   # (rows, cols) of sites the classifier is calibrated on; None = DATA_CONFIG grid
-# 15x15 AOD grid (DATA_CONFIG grid_rows/cols = 15): own folder, the 11x11 and 21x21 bundles stay untouched.
-# CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof_15x15"
-# CALIBRATION_GRID = None   # None = DATA_CONFIG grid (15x15)
-# 21x21 AOD grid (DATA_CONFIG grid_rows/cols = 21): new folder, _21x21 and _21x21_fixed stay untouched.
-# CALIBRATION_BUNDLE_DIR = CURRENT_DIR / "classical/data/calibration_bundle_tof_21x21_aod"
 # Every calibration gets its own folder: the bundle in use is never overwritten (only "y" switches DATA_CONFIG to it).
 CALIBRATION_BUNDLE_DIR = CURRENT_DIR / f"classical/data/calibration_bundle_tof_21x21_aod_{time.strftime('%Y%m%d_%H%M%S')}"
 CALIBRATION_GRID = None   # None = DATA_CONFIG grid (21x21)
@@ -42,7 +33,6 @@ if CALIBRATE and not USE_ARTIQ:
     sys.exit("CALIBRATE needs real images: set USE_ARTIQ = True.")
 # Pull every camera frame to the PC and save it (always needed for calibration).
 SAVE_FRAMES = True
-# FRAMES_PER_SHOT = 2      # readouts per shot in TofExperiment.run(): before and after the sort
 # One readout per image in tof_list: before the sort, after each sorting round (TofExperiment.SORT_ROUNDS).
 FRAMES_PER_SHOT = len(yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["tof_list"])
 PNG_SHOTS = yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["num_shots"]           # write PNGs (frame + classifier overlay) for this many shots; 0 = none
@@ -67,8 +57,6 @@ import app, cqt                 # registers the contracts in app/modules/ and cq
 quarc.build(root)               # generates TofExperimentBase from cqt/modules/tof_experiment.py
 sys.path.insert(0, str(root)); sys.path.insert(0, str(root / ".quarc" / "build"))
 
-# patch_size = calibration_patch_size(DataConfig["calibration_bundle_dir"])
-# classifier_cfg = MatchedFilterConfig(calibration_dir=DataConfig["calibration_bundle_dir"], patch_size=patch_size)
 if CALIBRATE:   # no bundle at all: Observe only hands over the frames, the new bundle is built from them below
     from quarc_observe import MockClassifierConfig, NoOpPlannerConfig
     classifier_cfg, planner_cfg = MockClassifierConfig(), NoOpPlannerConfig()   # as capture_frames() in shared.py
@@ -219,7 +207,6 @@ if SAVE_FRAMES and frames is not None:
     plot_frame(avg_loading_frame, save_path=out_dir / "average_loading_frame.png", title="Average loading frame")
     print("Saved", out_dir / "average_loading_frame.png")
 if per_shot > 1:
-    # occ_after = occ_all[:, 1]
     occ_after = occ_all[:, -1]   # the last image: after the final sorting round (= [:, 1] for one round)
     np.save(out_dir / "atom_location_after_sort.npy", occ_after)
     if per_shot > 2:   # several rounds: keep every image's map and show how the fill grows per round
@@ -282,7 +269,6 @@ if SAVE_FRAMES and frames is not None and per_shot > 1:
     best = int(np.lexsort((outside, -filled))[0])
     frame_list = np.asarray(frames).reshape(-1, *np.asarray(frames).shape[-2:])
     if len(frame_list) == TofExperiment.num_shots * per_shot:   # frames in shot order: shot 0 before, after, shot 1 ...
-        # pair = frame_list[best * per_shot: best * per_shot + 2]
         pair = frame_list[[best * per_shot, best * per_shot + per_shot - 1]]   # first image and last image of the shot
         vmin, vmax = np.percentile(pair, [1, 99.9])   # one brightness scale for both frames
         # Target outline in pixels: fit the trap lattice (classifier calibration, one (x, y) per site,
@@ -322,15 +308,6 @@ if tof_config.do_sort and (TofExperiment.DO_EJECT or not TofExperiment.LANE_SORT
     from configuration import segment_length, x_tweezer_elements, y_tweezer_elements
     # Only tones that appear in the program have a t_<element> stream: without the Y-pass, the row
     # rebalance uses up to REBALANCE_MAX_MOVES Y tones and the row-pass just y_tweezer_1.
-    # n_y = len(y_tweezer_elements) if tof_config.do_y_pass else (
-    #     max(1, TofExperiment.REBALANCE_MAX_MOVES) if tof_config.do_rebalance else 1)
-    # Rebalance is only in the program with SORT_ROUNDS > 1 (sort_rounds); one round = row-pass only.
-    # rebalance_on = tof_config.do_rebalance and TofExperiment.SORT_ROUNDS > 1
-    # n_y = len(y_tweezer_elements) if tof_config.do_y_pass else (
-    #     max(1, TofExperiment.REBALANCE_MAX_MOVES) if rebalance_on else 1)
-    # Row rebalance now runs every round (also SORT_ROUNDS == 1), with up to RB_Y_TONES Y tones.
-    # n_y = len(y_tweezer_elements) if tof_config.do_y_pass else (
-    #     min(len(y_tweezer_elements), TofExperiment.RB_Y_TONES) if tof_config.do_rebalance else 1)
     # Rebalance chirps record no timestamps (timestamps=False), so only the row pass's y_tweezer_1 has a stream.
     n_y = len(y_tweezer_elements) if tof_config.do_y_pass else 1
     played_elements = x_tweezer_elements + y_tweezer_elements[:n_y]
@@ -343,16 +320,3 @@ if tof_config.do_sort and (TofExperiment.DO_EJECT or not TofExperiment.LANE_SORT
     except Exception as e:   # the run's data is already saved; a failed check must not hide that
         print(f"WARNING: chirp latency check failed ({e})")
 
-# Moved up, right after the frames are saved (a calibration run stops there):
-# if CALIBRATE:
-#     print("Calibrating atom classifier on this run's frames...")
-#     calibrate_atom_classifier(
-#         image_dir=out_dir / "frames",
-#         grid_rows=DataConfig.get("grid_rows", None),
-#         grid_cols=DataConfig.get("grid_cols", None),
-#         output_dir=CALIBRATION_BUNDLE_DIR,
-#     )
-#     if input("Accept calibration bundle? (y/n) ").lower() == "y":
-#         DataConfig["calibration_bundle_dir"] = str(CALIBRATION_BUNDLE_DIR)
-#         DataConfig.save()
-#         print("Accepted: next runs use", CALIBRATION_BUNDLE_DIR)

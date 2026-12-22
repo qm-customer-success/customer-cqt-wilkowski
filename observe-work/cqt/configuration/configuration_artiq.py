@@ -15,21 +15,9 @@ pio.renderers.default = "browser"
 u = unit(coerce_to_integer=True)
 
 
-# # Slot numbers for FEMs
-# LF_ROW = {4: 1}
-# LF_COL = {4: 2}
-# LF_TRIG = {4: [1, 8]}
-
-# # Readout
-# LF_RO = (4, 2)
-# # Loopback connections for testing. Format: [(output_slot, output_port), (input_slot, input_port)]
-# LF_LOOPBACK = [(4, 2), LF_RO]
-
 # Slot numbers for FEMs
 LF_ROW = {1: 3}
 LF_COL = {1: 4}
-# LF_ROW_2 = {5: 3}
-# LF_COL_2 = {5: 4}
 LF_TRIG = {1: [1, 2]}
 
 # Readout
@@ -37,7 +25,6 @@ LF_RO = (1, 2)
 # Loopback connections for testing. Format: [(output_slot, output_port), (input_slot, input_port)]
 _LF_COL = list(LF_COL.items())[0]
 LF_LOOPBACK = [_LF_COL, LF_RO]
-# LF_LOOPBACK = [(1, 1), LF_RO]
 IMAGING_TRIGGER_LENGTH = 16  # ns
 ARTIQ_TRIGGER_LENGTH = 16000  # ns
 ARTIQ_TRIGGER_DIGITAL_OUTPUT = 2
@@ -74,38 +61,18 @@ MAX_NUMBER_OF_TWEEZERS_PER_FEM = 6
 total_number_of_tweezers = MAX_NUMBER_OF_TWEEZERS_PER_FEM * len(LF_COL)
 combiner_rescaling = np.ones(len(LF_COL))
 # Row/Column frequencies and frequency spacing for setting tweezer separation.
-# column_centre_IF = 100e6
-# column_spacing = 10e6
-# column_IFs = np.array([column_centre_IF + i * column_spacing for i in range(total_number_of_tweezers)])
 freq_range_1 = [6686e4,74246e3]
-# freq_range_2 = [688e5,694e5]
 freq_range_2 = [6574e4,72950e3]
 no_of_tones_col = total_number_of_tweezers
 no_of_tones_row = total_number_of_tweezers
-# row_IFs = [756e5,763e5,
-#            770e5,780e5, 784e5,
-#         728e5,735e5,742e5,749e5]
 start_freq_1 = int(freq_range_1[0])
 end_freq_1 = int(freq_range_1[1])
 start_freq_2 = int(freq_range_2[0])
 end_freq_2 = int(freq_range_2[1])
-# start_freq_2 = int(freq_range_2[0])
-# end_freq_2 = int(freq_range_2[1])
-# no_of_tones = 6
 column_IFs = np.linspace(start_freq_1, end_freq_1, no_of_tones_col)
-# column_IFs = freq_range_1
-# row_IFs = freq_range_1
-# row_IFs = [698e5]
-# row_IFs, column_IFs = column_IFs, row_IFs
-# row_IFs = np.linspace(start_freq_2, end_freq_2, no_of_tones)
 row_IFs = np.linspace(start_freq_2, end_freq_2, no_of_tones_row)
-# phases_list = np.random.uniform(0, 1, size=total_number_of_tweezers)
-# phases_list = lambda N: np.arange(N) ** 2 / (2 * N)
 phases_list_1 = np.random.uniform(0, 1, size=no_of_tones_col)
 phases_list_2 = np.random.uniform(0, 1, size=no_of_tones_row)
-# x_phases_list = phases_list(total_number_of_tweezers)
-# y_phases_list = phases_list(total_number_of_tweezers)
-# phases_list = np.zeros(total_number_of_tweezers)
 # duration of AOD constant pulse
 aod_const_len = 20 * u.ms
 rampup_length = 1 * u.us
@@ -121,7 +88,6 @@ assert compensated_segment_length > 0, f"{compensated_segment_length=} must be p
 # WARNING: total output cannot exceed 0.5V,
 # must be < 0.49/MAX_NUMBER_OF_TWEEZERS_PER_FEM
 chirp_pulse_amplitude = 0.08
-# chirp_pulse_amplitude = 0.5 / MAX_NUMBER_OF_TWEEZERS_PER_FEM
 
 # readout length
 readout_len = aod_const_len + (rampup_length + rampdown_length) * 2
@@ -161,13 +127,6 @@ row_fem = {
     }
     for slot, ports in LF_ROW.items()
 }
-# row_fem_2 = {
-#     slot: {
-#         "type": "LF",
-#         "analog_outputs": _lf_analog_outputs(ports),
-#     }
-#     for slot, ports in LF_ROW_2.items()
-# }
 col_fem = {
     slot: {
         "type": "LF",
@@ -175,13 +134,6 @@ col_fem = {
     }
     for slot, ports in LF_COL.items()
 }
-# col_fem_2 = {
-#     slot: {
-#         "type": "LF",
-#         "analog_outputs": _lf_analog_outputs(ports),
-#     }
-#     for slot, ports in LF_COL_2.items()
-# }
 trig_fem = {
     slot: {
         "type": "LF",
@@ -247,23 +199,6 @@ def _aod_elem(slot, port, ops, IF=200.0 * u.MHz, core=None):
 # Define logical config
 
 # Elements
-# row_elems_2 = {}
-# for slot, port in LF_ROW_2.items():
-#     for j, IF in enumerate(row_IFs):
-#         core = f"row_AOD2_{j + 1}"
-#         row_elems_2 |= {
-#             core: _aod_elem(
-#                 slot,
-#                 port,
-#                 {
-#                     "rampup": "row_rampup_pulse",
-#                     "rampdown": "row_rampdown_pulse",
-#                 },
-#                 IF=IF,
-#                 core=core,
-#             ),
-#         }
-# # Elements
 row_elems = {}
 for slot, port in LF_ROW.items():
     for j, IF in enumerate(row_IFs):
@@ -280,23 +215,6 @@ for slot, port in LF_ROW.items():
                 core=core,
             ),
         }
-# col_elems_2 = {}
-# for slot, port in LF_COL_2.items():
-#     for j, IF in enumerate(column_IFs):
-#         core = f"col_AOD2_{j + 1}"
-#         col_elems_2 |= {
-#             core: _aod_elem(
-#                 slot,
-#                 port,
-#                 {
-#                     "rampup": "col_rampup_pulse",
-#                     "rampdown": "col_rampdown_pulse",
-#                 },
-#                 IF=IF,
-#                 core=core,
-#             ),
-#         }
-
 col_elems = {}
 for i, (slot, port) in enumerate(LF_COL.items()):
     for j in range(MAX_NUMBER_OF_TWEEZERS_PER_FEM):

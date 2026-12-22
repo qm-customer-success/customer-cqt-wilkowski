@@ -59,7 +59,6 @@ import numpy as np
 from shared import CURRENT_DIR, DataConfig
 
 CQT_NAA_ROOT = Path("/home/opxinterfacepc/Desktop/cqt-naa")
-# FRAMES_PER_SHOT = 2
 FRAMES_PER_SHOT = 3 if _settings.get("ROUND_TRIP") else 2   # round trip adds image 3 (atom back in the SLM)
 SPOT_SIGMAS = 7      # an atom = a pixel this many noise sigmas above background, as in aod_move_test.py
 SPOT_RADIUS_PX = 3   # search radius around an expected position: sites are ~13 px apart, AOD spots drift ~2 px
@@ -211,7 +210,6 @@ def analyse_pickup(frames, scan, out_dir) -> None:
                 loaded[k, j] += 1
                 park = (site + half_col * px_per_hz_col + dy * px_per_hz_row if row_line   # X parks at half a column
                         else site + dx * px_per_hz_col + half_row * px_per_hz_row)   # the Y tone parks at half a row
-                # got = atom_at(spots2, park)
                 if spots3 is not None and park_unseen:   # tiny move: count every loaded atom, survival = image 3
                     got = True
                 elif spots3 is not None:   # round trip: taken = the atom has left its SLM site in image 2
@@ -266,11 +264,9 @@ def analyse_pickup(frames, scan, out_dir) -> None:
     for j, c in enumerate(cols):
         x0, y0 = centres[j]
         if not np.isfinite(x0):   # left out of the shifts below
-            # print(f"  col {c}: {picked[:, j].sum()}/{loaded[:, j].sum()} picked up: NO pickup at any offset, not used")
             why = "NO pickup at any offset" if picked[:, j].sum() == 0 else "same at every offset, no peak"
             print(f"  col {c}: {picked[:, j].sum()}/{loaded[:, j].sum()} picked up: {why}, not used")
             continue
-        # edge = x0 in (xs.min(), xs.max()) or y0 in (ys.min(), ys.max())
         edge = at_scan_edge(x0, y0, xs, ys)
         print(f"  col {c}: {picked[:, j].sum()}/{loaded[:, j].sum()} picked up, best dx {x0:+.0f} kHz, "
               f"dy {y0:+.0f} kHz -> X {col_hz[c] + x0 * 1e3:.0f} Hz" + ("  (at the scan edge: top may be further)" if edge else ""))
@@ -486,7 +482,6 @@ def analyse_run(frames, scan, out_dir) -> None:
     """
     spacings = scan.get("spacings_khz", [0])
     if len(spacings) <= 1:
-        # return analyse_all_rows(frames, scan, out_dir)
         analyse_all_rows(frames, scan, out_dir)
         return analyse_loss(frames, scan, out_dir)
     fps = scan.get("frames_per_shot", 2)
@@ -763,8 +758,6 @@ def run_on_hardware() -> None:
         save_frames(frames, out_dir / "frames")   # per shot: SLM loaded, AOD parked [, back in the SLM (round trip)]
         plot_frames(frames, output_dir=out_dir / "png", camera="teledyne")
         print(f"Saved {len(frames)} frames to {out_dir}")
-        # analyse_pickup(frames, scan, out_dir)
-        # analyse_all_rows(frames, scan, out_dir)   # one row: same as analyse_pickup
         analyse_run(frames, scan, out_dir)   # one spacing: same as analyse_all_rows
 
 
@@ -772,8 +765,6 @@ def run_on_hardware() -> None:
 if __name__ == "__main__":
     if "--analyse" in sys.argv:
         run_dir = Path(sys.argv[sys.argv.index("--analyse") + 1])
-        # analyse_pickup(*load_run(run_dir), run_dir)
-        # analyse_all_rows(*load_run(run_dir), run_dir)   # old runs have no "rows": one-row analysis as before
         analyse_run(*load_run(run_dir), run_dir)   # old runs have no "spacings_khz": analysed as before
     elif _settings.get("ROW_LINE") and len(COLS) > 1 and "SLM_ALIGN_COLS" not in os.environ:
         # ROW_LINE plays one X tone at the full X_AMP, so each column in COLS is its own run (fresh process + folder).

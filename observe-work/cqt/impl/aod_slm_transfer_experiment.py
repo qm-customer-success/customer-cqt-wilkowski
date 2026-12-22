@@ -159,15 +159,6 @@ def cached_optimised_phases_2pi(freqs_hz):
 
 class AodSlmTransferExperiment(AodSlmTransferExperimentBase):
     num_shots = AodMoveExperiment.num_shots   # from the ARTIQ yaml, same as the AOD move test
-    # # AOD tweezers on SLM row ROW, columns START_COLS (indices into DATA_CONFIG, same as AodMoveExperiment).
-    # # aod_slm_alignment_loop.py sets them per scan through these environment variables.
-    # ROW = int(os.environ.get("SLM_ALIGN_ROW", 5))
-    # START_COLS = [int(c) for c in os.environ.get("SLM_ALIGN_COLS", "1,2,3,4,5").split(",")]
-    # # Scan grid of AOD frequency offsets from the DataConfig site frequencies (kHz). 1 site ~ 670 kHz.
-    # # One (dx, dy) per shot, cycling: shots = repeats x len(X) x len(Y), e.g. 25 points -> num_shots >= 250.
-    # OFFSETS_X_KHZ = [-200, -100, 0, 100, 200]   # X tones = columns
-    # OFFSETS_Y_KHZ = [-200, -100, 0, 100, 200]   # Y tone = rows
-    # MOVE_TIME_US = 200   # pickup move: half a row in this time (minimal jerk)
     # The settings above the class; the full raster in aod_slm_alignment_loop.py overrides ROW / COLS per scan.
     ROWS = [int(os.environ["SLM_ALIGN_ROW"])] if os.environ.get("SLM_ALIGN_ROW") else ROWS   # loop: one row
     ROW_LINE = ROW_LINE
@@ -179,15 +170,12 @@ class AodSlmTransferExperiment(AodSlmTransferExperimentBase):
     PARK_KHZ = PARK_KHZ
     MOVE_TIME_US = MOVE_TIME_US
     ROUND_TRIP = ROUND_TRIP
-    # PHASES = PHASES
     # aod_phase_search.py tries phase sets through this environment variable ("0,0.97,0.585,..."), else the setting.
     PHASES = ([float(p) for p in os.environ["SLM_PHASES"].split(",")] if os.environ.get("SLM_PHASES") else PHASES)
     # Used by the reused AodMoveExperiment methods: one move towards ROW + 1, chirp latency as calibrated there.
     # The last row has no row + 1, so it parks half a row towards ROW - 1 instead.
     SHIFT_ROWS = 1 if ROW + 1 < len(DataConfig["tweezer_row_location"]) else -1
     NUM_MOVES = 1
-    # CHIRP_LATENCY_CC = AodMoveExperiment.CHIRP_LATENCY_CC
-    # SHOT_GAP_CYCLES = AodMoveExperiment.SHOT_GAP_CYCLES
     CHIRP_LATENCY_CC = CHIRP_LATENCY_CC
     SHOT_GAP_CYCLES = SHOT_GAP_CYCLES
 
@@ -212,13 +200,6 @@ class AodSlmTransferExperiment(AodSlmTransferExperimentBase):
 
     def declarations(self):
         AodMoveExperiment.declarations(self)   # tones, rows/cols frequencies, chirp variables
-        # points = self.offsets_hz()
-        # self.dx_list = declare(int, value=[dx for dx, _ in points])
-        # self.dy_list = declare(int, value=[dy for _, dy in points])
-        # self.k = declare(int, value=0)   # scan point of this shot
-        # self.dx = declare(int)
-        # self.dy = declare(int)
-        # self.half_row = int((self.f_row_end - self.f_row_start) / 2)   # parking spot: between rows ROW and ROW + 1
         rows = DataConfig["tweezer_row_location"]
         # Parking spot of row r: half a row towards r + 1 (the last row: towards r - 1, so half_row < 0).
         half = {r: int((rows[r + 1 if r + 1 < len(rows) else r - 1] - rows[r]) / 2) for r in self.ROWS}
@@ -264,7 +245,6 @@ class AodSlmTransferExperiment(AodSlmTransferExperimentBase):
         if self.PHASES == "newman":
             phases = newman_phases_2pi(len(tone_els))
         elif self.PHASES == "optimised":
-            # phases = optimised_phases_2pi(self.f_cols)
             phases = cached_optimised_phases_2pi(tone_fs)   # searched once per tone setting, then reused
         else:
             phases = [0.0] * len(tone_els)
@@ -299,7 +279,6 @@ class AodSlmTransferExperiment(AodSlmTransferExperimentBase):
                 step = 0 if self.ROW_LINE else i
                 update_frequency(el, f + self.dx + step * self.ds)
                 play("rampup", el)
-            # update_frequency(self.y_el, self.f_row_start + self.dy)
             if self.ROW_LINE:   # one Y tone per row, all at once
                 for i, (el, f) in enumerate(zip(self.y_els, self.f_rows)):
                     update_frequency(el, f + self.dy + i * self.ds)
@@ -316,20 +295,13 @@ class AodSlmTransferExperiment(AodSlmTransferExperimentBase):
             else:
                 assign(self.df, self.half_row - self.dy)
                 self.chirp_y()
-                # update_frequency(self.y_el, self.f_row_start + self.half_row, keep_phase=True)
                 update_frequency(self.y_el, self.f_row + self.half_row, keep_phase=True)
             qm_debug(INFO, "parked", self.n)
-            # wait_for_trigger("y_tweezer_1")   # ARTIQ: shot done (image 2 taken, AOD still on)
             wait_for_trigger("y_tweezer_1")   # ARTIQ: image 2 taken, AOD still on (round trip: "image 2 ready")
             h2 = self.observe.start_readout()
             assign(self.num_actions, h2.result())
             self.discard_actions()
             align()
-            # for el in self.x_els:
-            #     play("rampdown", el)
-            #     ramp_to_zero(el)
-            # play("rampdown", self.y_el)
-            # ramp_to_zero(self.y_el)
             if self.ROUND_TRIP:   # Python-level switch: decides which QUA is compiled, not a run-time branch
                 self.observe.arm()   # for frame 3
                 # Back to the pickup frequency, then release the atom into the SLM trap under it.
@@ -340,7 +312,6 @@ class AodSlmTransferExperiment(AodSlmTransferExperimentBase):
                 else:
                     assign(self.df, self.dy - self.half_row)
                     self.chirp_y()
-                    # update_frequency(self.y_el, self.f_row_start + self.dy, keep_phase=True)
                     update_frequency(self.y_el, self.f_row + self.dy, keep_phase=True)
                 align()
                 self.aod_off()   # rampdown_length: slow enough for the SLM to take the atom back

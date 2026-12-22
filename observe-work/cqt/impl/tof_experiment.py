@@ -206,8 +206,6 @@ class TofExperiment(TofExperimentBase):
         self.lane_line = declare(int, value=[int(any(row)) for row in self.plan.atom_target_list])
 
     def run(self):
-        # for index, element in enumerate(x_tweezer_elements):
-        #     frame_rotation_2pi(float(x_tweezer_phases[index]), element)
         x_phases = x_tweezer_phases
         if self.X_PHASES == "optimised":
             from cqt.impl.aod_slm_transfer_experiment import cached_optimised_phases_2pi, multitone_peak
@@ -228,16 +226,11 @@ class TofExperiment(TofExperimentBase):
             self.observe.arm()
             qm_debug(INFO, "armed", self.n)
             if self.module_config.do_sort:
-                # self.aod_on()   # AOD tweezers on at the move sources before loading, so atoms load into them  (off: sort_rows ramps its own tones)
                 align()
                 qm_debug(INFO, "aod on", self.n)
             play("pulse", "artiq_trigger")
             qm_debug(INFO, "go sent", self.n)
             # ARTIQ no longer sends a "started" pulse: 2 triggers per shot (frame 1 ready, shot done).
-            # wait_for_trigger("y_tweezer_1")
-            # qm_debug(INFO, "trigger 1", self.n)
-            # wait(5000, "y_tweezer_1")
-            # wait(int(self.artiq_sequence_time * 1e9 / 4), "y_tweezer_1")   # seconds -> 4 ns clock cycles
             assert self.SORT_ROUNDS >= 1, "tof_list needs at least 2 images (before and after the sort)"
             if self.SORT_ROUNDS > 1:
                 self.sort_rounds()   # several image -> sort rounds, then the final image
@@ -245,7 +238,6 @@ class TofExperiment(TofExperimentBase):
                 self._wait_ttl()   # ARTIQ: image 1 exposed
                 qm_debug(INFO, "trigger 1", self.n)
                 align() 
-                # wait() #camera latency wait, to be written here\
                 h = self.observe.start_readout() 
                 assign(self.num_actions, h.result())
                 qm_debug(INFO, "frame 1 classified, empty sites=", self.num_actions)
@@ -259,8 +251,6 @@ class TofExperiment(TofExperimentBase):
                         # next round to pick up a relocated atom, so it would just sit wherever this
                         # pass left it. Rebalance only earns its keep between rounds (sort_rounds()).
                         self._sort_once()
-                        # self.sort_one_row()   # AOD off during loading; picks atoms up from the static traps
-                        # self.sort_one_row_held()
                 qm_debug(INFO, "sort done", self.n)
                 self.observe.arm()   # every start_readout() needs its own arm(); without it h2 returns -2
                 self._wait_ttl()   # ARTIQ: shot done (image 2 taken, MOT unloaded)
@@ -485,8 +475,6 @@ class TofExperiment(TofExperimentBase):
             self.sort_rows_windowed()   # leftovers kept outside the target block
             self.eject_surplus()        # every atom not on a target thrown off the array
         else:
-            # self.sort_rows()   # full row-by-row sort
-            # self.sort_rows_multipass() if self.ROW_PASSES > 1 else self.sort_rows()   # full row-by-row sort
             self._row_pass()
 
     def _row_pass(self):
@@ -512,10 +500,6 @@ class TofExperiment(TofExperimentBase):
         assign(self.rb_k, self.rb_ns)
         with if_(self.rb_nd < self.rb_ns):
             assign(self.rb_k, self.rb_nd)
-        # for k in range(cap):
-        #     with if_(self.rb_k > k):
-        #         assign(self.rb_take[self.rb_src[k]], self.rb_take[self.rb_src[k]] - 1)
-        #         assign(self.rb_room[self.rb_dst[k]], self.rb_room[self.rb_dst[k]] - 1)
         # QUA loop: one copy in the program, not one per tone (rb_k <= cap already)
         with for_(self.rb_j, 0, self.rb_j < self.rb_k, self.rb_j + 1):
             assign(self.rb_take[self.rb_src[self.rb_j]], self.rb_take[self.rb_src[self.rb_j]] - 1)
@@ -603,7 +587,6 @@ class TofExperiment(TofExperimentBase):
 
         n = self.plan.nb_of_cols
         t0, t1, c0, c1 = self._target_block()
-        # ny = min(len(y_tweezer_elements), self.REBALANCE_MAX_MOVES)
         ny = min(len(y_tweezer_elements), self.RB_Y_TONES)
         occ = self.atom_location_full_qua
         site = lambda col, line: col * n + (n - 1) - line
@@ -646,9 +629,6 @@ class TofExperiment(TofExperimentBase):
                                         "_ypass")
                     else:
                         align()
-                        # play_minimal_jerk_chirp(x_tweezer_elements[0], self.column_frequencies_qua[self.rp_c], 0,
-                        #                         segment_length, number_of_segments, amp_calibration=self.x_amp_calibration,
-                        #                         ramp_suffix="_ypass", tone_amplitude=YPASS_X_TONE_AMPLITUDE)
                         # X tone only holds the column (detuning 0): plain ramp up / hold / ramp down, no chirp loop.
                         # Hold = the Y chirp's full real-time length, so X never ramps down before the Y tones do.
                         update_frequency(x_tweezer_elements[0], self.column_frequencies_qua[self.rp_c])
@@ -666,12 +646,6 @@ class TofExperiment(TofExperimentBase):
                                     ramp_suffix="_ypass", tone_amplitude=YPASS_Y_TONE_AMPLITUDE,
                                     timestamps=False)   # no latency-check stream: keeps the compile under the OPX limit
                         align(*all_tweezer_elements, "detector")
-                    # for k in range(ny):
-                    #     with if_(self.rb_k > k):
-                    #         assign(occ[site(self.rp_c, self.rb_src[k])], 0)
-                    # for k in range(ny):
-                    #     with if_(self.rb_k > k):
-                    #         assign(occ[site(self.rp_c, self.rb_dst[k])], 1)
                     # QUA loops: clear every source first, then set every destination
                     with for_(self.rb_j, 0, self.rb_j < self.rb_k, self.rb_j + 1):
                         assign(occ[site(self.rp_c, self.rb_src[self.rb_j])], 0)
@@ -825,10 +799,6 @@ class TofExperiment(TofExperimentBase):
                         if self.module_config.do_rebalance:
                             # Spares of full target lines go up/down to lines with holes; the row-pass
                             # below pushes them in.
-                            # with if_(self.round > 0):
-                            #     self.sort_rows_rebalance()
-                            # every round: the row-pass right after uses the moved atoms in the same round
-                            # self.sort_rows_rebalance()
                             # Round 2+ only: round 1 goes straight to the row pass.
                             with if_(self.round > 0):
                                 self.sort_rows_rebalance()
@@ -838,8 +808,6 @@ class TofExperiment(TofExperimentBase):
                             with if_(self.round == self.SORT_ROUNDS - 1):   # last round only: keep the reservoir until then
                                 self.eject_surplus()
                         else:
-                            # self.sort_rows()
-                            # self.sort_rows_multipass() if self.ROW_PASSES > 1 else self.sort_rows()
                             self._row_pass()
             qm_debug(INFO, "sort done", self.round)
             self.observe.arm()   # every start_readout() needs its own arm()

@@ -47,11 +47,9 @@ with program() as PROG:
     wait(int(5e9 / 4), "artiq_trigger") 
     with for_(n, 0, n < num_shots, n + 1):
         play("pulse", "artiq_trigger")
-        # wait(4000, "artiq_trigger")
         wait_for_trigger("detector")
         wait(5000, "detector") 
         wait_for_trigger("detector")
-        # play("pulse", "imaging_trigger")
         # AOD tone on the first column once ARTIQ's 2nd trigger arrives; align so it waits for that trigger.
         align("detector", "col_AOD_1", "row_AOD_1")
         for op in ("rampup", "const", "rampdown"):
@@ -61,15 +59,6 @@ with program() as PROG:
         wait(int(200e6 / 4), "artiq_trigger")
 
 qmm = QuantumMachinesManager(host=qop_ip, cluster_name=cluster_name, timeout=300)
-
-# sim_config = SimulationConfig(duration=1000)
-# job_sim = qmm.simulate(config, PROG, sim_config)
-# job_sim.wait_until("Done")
-# # get DAC and digital samples (optional).
-# samples = job_sim.get_simulated_samples()
-# # get the waveform report object
-# waveform_report = job_sim.get_simulated_waveform_report()
-# waveform_report.create_plot(samples, plot=True, save_path=None)
 
 qm = qmm.open_qm(config, close_other_machines=True)
 job = qm.execute(PROG)

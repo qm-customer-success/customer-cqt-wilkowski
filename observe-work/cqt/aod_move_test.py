@@ -208,8 +208,6 @@ if frames is not None:
     save_frames(frames, out_dir / "frames")              # odd = before the chirp, even = after
     plot_frames(frames, output_dir=out_dir / "png", camera="teledyne")
     print(f"Saved {len(frames)} frames to {out_dir}")
-    # plot_survival(frames, out_dir)   # all-grid count: misses in image 1 can push it above 1
-    # plot_survival_per_site(frames, out_dir)   # fixed grid sites: misses atoms that drift off the site
     plot_survival_spots(frames, out_dir)
 
 # Chirp latency check: each 1 us chirp step should start exactly segment_length after the previous one.
