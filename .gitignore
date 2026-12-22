@@ -228,3 +228,6 @@ uv.lock
 observe-work/tools
 observe-work/classical
 observe-work/data/
+
+# quarc shell session state
+.quarc_shell*
