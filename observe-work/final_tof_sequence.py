@@ -30,6 +30,11 @@ CALIBRATION_GAP_S = 0.2                     # > pixel-pull time (10-30 s measure
 # Every calibration gets its own folder: the bundle in use is never overwritten (only "y" switches DATA_CONFIG to it).
 CALIBRATION_BUNDLE_DIR = CURRENT_DIR / f"classical/data/calibration_bundle_tof_21x21_aod_{time.strftime('%Y%m%d_%H%M%S')}"
 CALIBRATION_GRID = None   # None = DATA_CONFIG grid (21x21)
+# False = bench test without ARTIQ: the OPX does not wait for TTLs, the camera triggers itself, ARTIQ is not started.
+# The images are then not synchronised to any atoms, so never use it for real data or calibration.
+USE_ARTIQ = True
+if CALIBRATE and not USE_ARTIQ:
+    sys.exit("CALIBRATE needs real images: set USE_ARTIQ = True.")
 # Pull every camera frame to the PC and save it (always needed for calibration).
 SAVE_FRAMES = True
 # FRAMES_PER_SHOT = 2      # readouts per shot in TofExperiment.run(): before and after the sort
@@ -67,9 +72,12 @@ else:
     classifier_cfg = MatchedFilterConfig(calibration_dir=DataConfig["calibration_bundle_dir"], patch_size=patch_size)
     planner_cfg = ConditionalLoadConfig()
 
+camera_cfg = camera_config("teledyne")        # teledyne camera
+if not USE_ARTIQ:
+    camera_cfg.software_trigger = True
 observe = quarc.module(Observe, target="opc",  # "local" has no OPNIC transport
     transport={ObserveInterface: quarc.Transport.OPNIC, FrameTransferInterface: quarc.Transport.GRPC},
-    config=ObserveModuleConfig(camera_config=camera_config("teledyne"),        # teledyne camera
+    config=ObserveModuleConfig(camera_config=camera_cfg,
                                classifier_config=classifier_cfg,
                                # planner_config=ConditionalLoadConfig(), enable_latency_tracking=True,
                                planner_config=planner_cfg, enable_latency_tracking=True,
@@ -92,6 +100,7 @@ tof_config = TofExperimentConfig(
     do_rebalance=_is_rectangle,
     shot_gap_cycles=int((CALIBRATION_GAP_S if CALIBRATE else 10e-3) * 1e9 / 4),   # normal runs: 10 ms (was 200 ms)
     do_sort=not CALIBRATE,
+    wait_for_ttl=USE_ARTIQ,
 )
 plan = TofExperiment.build_sort_plan()
 # The calibrations this program is built with: the latency check below corrects relative to these.
@@ -120,7 +129,8 @@ try:
         frames = capture_frames_async(job, count=TofExperiment.num_shots * FRAMES_PER_SHOT,
                                       timeout=TofExperiment.num_shots * (CALIBRATION_GAP_S + 40) + 60,
                                       allow_missing=True)   # one lost frame must not cost the other frames
-    _start_artiq_sequence(CQT_NAA_ROOT / "experiments/tof_tweezer/tof_tweezer_run.py")
+    if USE_ARTIQ:
+        _start_artiq_sequence(CQT_NAA_ROOT / "experiments/tof_tweezer/tof_tweezer_run.py")
     job.wait(timeout=float("inf"))
     if job.status.trigger_error:
         raise RuntimeError(job.status.trigger_error)

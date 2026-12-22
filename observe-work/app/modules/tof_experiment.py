@@ -20,6 +20,8 @@ class TofExperimentConfig:
     # lines go up/down to lines with holes (sort_rows_rebalance, before the row-pass). Without this a
     # full column's / line's extra atoms are never used. False -> exactly the original sort.
     do_rebalance: bool = True
+    # False: bench test without ARTIQ, never block on its TTLs.
+    wait_for_ttl: bool = True
 
 
 @quarc.ModuleSpec(language="qua", config_class=TofExperimentConfig)

@@ -13,9 +13,8 @@ from pathlib import Path
 import yaml
 from configuration import DataConfig
 from generated.qua.modules.optical_pumping_image import OpticalPumpingImage as OpticalPumpingImageBase
-from qm.qua import align, assign, declare, declare_stream, for_, if_, play, save, stream_processing, wait, wait_for_trigger, while_
+from qm.qua import align, assign, declare, declare_stream, for_, play, save, stream_processing, wait, wait_for_trigger, while_
 from qm_runtime.qua.debug import INFO, qm_debug
-from quarc_observe.packets import MAX_CHUNK_ACTIONS
 
 PARAMS_YAML_PATH = Path("/home/opxinterfacepc/Desktop/cqt-naa/experiments/tof_tweezer/tof_tweezer_sequence.yaml")
 PARAMS = yaml.safe_load(PARAMS_YAML_PATH.read_text())
@@ -43,6 +42,7 @@ class OpticalPumpingImage(OpticalPumpingImageBase):
         self.n = declare(int)
         self.k = declare(int)
         self.i = declare(int)
+        self.atom_index = declare(int)
         self.num_actions = declare(int)
         self.remaining = declare(int)
         self.pulled = declare(int)
@@ -80,10 +80,9 @@ class OpticalPumpingImage(OpticalPumpingImageBase):
         with while_(self.remaining > 0):
             chunk = self.observe.pull_next_actions(self.remaining)
             assign(self.pulled, chunk["num_actions"])
-            # Unroll with a Python index. chunk["actions"][qua_var] aborts the process.
-            for index in range(MAX_CHUNK_ACTIONS):
-                with if_(self.pulled > index):
-                    assign(self.occupancy[chunk["actions"][index]], 0)
+            with for_(self.i, 0, self.i < self.pulled, self.i + 1):
+                assign(self.atom_index, chunk["actions"][self.i])
+                assign(self.occupancy[self.atom_index], 0)
             assign(self.remaining, self.remaining - self.pulled)
         with for_(self.i, 0, self.i < self.array_len, self.i + 1):
             save(self.occupancy[self.i], self.atom_location_stream)

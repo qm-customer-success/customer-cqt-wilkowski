@@ -10,7 +10,6 @@ from qm.qua import align, assign, declare, declare_stream, for_, frame_rotation_
 from qm.qua import Cast, fixed, ramp_to_zero, update_frequency
 from qm.qua import Math, else_
 from qm_runtime.qua.debug import INFO, qm_debug
-from quarc_observe.packets import MAX_CHUNK_ACTIONS
 from qua_macros.array_sorting_macros import assign_tweezers_to_atoms, find_number_of_tweezers, get_current_row
 from qua_macros.array_sorting_macros import get_current_row_aod
 from configuration import (NUM_X_TWEEZERS, all_tweezer_elements, number_of_segments, segment_length,
@@ -90,6 +89,7 @@ class TofExperiment(TofExperimentBase):
         self.remaining = declare(int)
         self.pulled = declare(int)
         self.i = declare(int)
+        self.atom_index = declare(int)
         self.atom_location_full_qua = declare(int, value=[1] * self.plan.array_len)
         self.atom_location_stream = declare_stream()
         self.current_row = declare(int)
@@ -242,7 +242,7 @@ class TofExperiment(TofExperimentBase):
             if self.SORT_ROUNDS > 1:
                 self.sort_rounds()   # several image -> sort rounds, then the final image
             else:
-                wait_for_trigger("y_tweezer_1")   # ARTIQ: image 1 exposed
+                self._wait_ttl()   # ARTIQ: image 1 exposed
                 qm_debug(INFO, "trigger 1", self.n)
                 align() 
                 # wait() #camera latency wait, to be written here\
@@ -263,7 +263,7 @@ class TofExperiment(TofExperimentBase):
                         # self.sort_one_row_held()
                 qm_debug(INFO, "sort done", self.n)
                 self.observe.arm()   # every start_readout() needs its own arm(); without it h2 returns -2
-                wait_for_trigger("y_tweezer_1")   # ARTIQ: shot done (image 2 taken, MOT unloaded)
+                self._wait_ttl()   # ARTIQ: shot done (image 2 taken, MOT unloaded)
                 h2 = self.observe.start_readout()
                 assign(self.num_actions, h2.result())
                 align()
@@ -320,6 +320,14 @@ class TofExperiment(TofExperimentBase):
             target_frequencies_full=target_frequencies_full,
             target_frequencies_1d=target_frequencies_1d,
         )
+
+    def _wait_ttl(self):
+        """Block until ARTIQ's TTL, or carry straight on in a bench test without ARTIQ."""
+        if self.module_config.wait_for_ttl:
+            wait_for_trigger("y_tweezer_1")
+        else:
+            align()
+
     def _min_loaded_atoms(self):
         """MIN_LOADED_ATOMS, or the number of target sites when it is None."""
         if self.MIN_LOADED_ATOMS is None:
@@ -333,12 +341,11 @@ class TofExperiment(TofExperimentBase):
         with while_(self.remaining > 0):
             chunk = self.observe.pull_next_actions(self.remaining)
             assign(self.pulled, chunk["num_actions"])
-            # Unroll with a Python index. chunk["actions"][qua_var] aborts the process.
-            for index in range(MAX_CHUNK_ACTIONS):
-                with if_(self.pulled > index):
-                    atom_index = chunk["actions"][index]
-                    assign(self.atom_location_full_qua[atom_index], 0)
-                    qm_debug(INFO, "empty atom index=", atom_index)
+            # A QUA loop: unrolled over MAX_CHUNK_ACTIONS (512) the program was too big for the OPX to compile.
+            with for_(self.i, 0, self.i < self.pulled, self.i + 1):
+                assign(self.atom_index, chunk["actions"][self.i])
+                assign(self.atom_location_full_qua[self.atom_index], 0)
+                qm_debug(INFO, "empty atom index=", self.atom_index)
             assign(self.remaining, self.remaining - self.pulled)
 
         with for_(self.i, 0, self.i < self.plan.array_len, self.i + 1):
@@ -781,7 +788,7 @@ class TofExperiment(TofExperimentBase):
         streamed, so atom_location holds SORT_ROUNDS + 1 maps per shot.
         """
         with for_(self.round, 0, self.round < self.SORT_ROUNDS, self.round + 1):
-            wait_for_trigger("y_tweezer_1")   # ARTIQ: image (round + 1) exposed
+            self._wait_ttl()   # ARTIQ: image (round + 1) exposed
             qm_debug(INFO, "trigger round=", self.round)
             align()
             h = self.observe.start_readout()
@@ -836,7 +843,7 @@ class TofExperiment(TofExperimentBase):
                             self._row_pass()
             qm_debug(INFO, "sort done", self.round)
             self.observe.arm()   # every start_readout() needs its own arm()
-        wait_for_trigger("y_tweezer_1")   # ARTIQ: shot done (last image taken, MOT unloaded)
+        self._wait_ttl()   # ARTIQ: shot done (last image taken, MOT unloaded)
         h2 = self.observe.start_readout()
         assign(self.num_actions, h2.result())
         align()
