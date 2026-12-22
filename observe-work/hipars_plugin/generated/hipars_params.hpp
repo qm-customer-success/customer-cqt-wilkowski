@@ -19,6 +19,9 @@ struct HiparsPlannerParams {
     bool allow_multiple_moves_per_atom = false;
     int64_t max_moves_per_cycle = 256;
     int64_t max_action_ints = 2048;
+    bool eject_excess = false;
+    std::string reservoir_mask = "";
+    int64_t eject_sites = 2;
 };
 
 inline void from_json(const nlohmann::json& j, HiparsPlannerParams& v) {
@@ -30,6 +33,9 @@ inline void from_json(const nlohmann::json& j, HiparsPlannerParams& v) {
     if (j.contains("allow_multiple_moves_per_atom")) j.at("allow_multiple_moves_per_atom").get_to(v.allow_multiple_moves_per_atom);
     if (j.contains("max_moves_per_cycle")) j.at("max_moves_per_cycle").get_to(v.max_moves_per_cycle);
     if (j.contains("max_action_ints")) j.at("max_action_ints").get_to(v.max_action_ints);
+    if (j.contains("eject_excess")) j.at("eject_excess").get_to(v.eject_excess);
+    if (j.contains("reservoir_mask")) j.at("reservoir_mask").get_to(v.reservoir_mask);
+    if (j.contains("eject_sites")) j.at("eject_sites").get_to(v.eject_sites);
 }
 
 inline void to_json(nlohmann::json& j, const HiparsPlannerParams& v) {
@@ -42,6 +48,9 @@ inline void to_json(nlohmann::json& j, const HiparsPlannerParams& v) {
     j["allow_multiple_moves_per_atom"] = v.allow_multiple_moves_per_atom;
     j["max_moves_per_cycle"] = v.max_moves_per_cycle;
     j["max_action_ints"] = v.max_action_ints;
+    j["eject_excess"] = v.eject_excess;
+    j["reservoir_mask"] = v.reservoir_mask;
+    j["eject_sites"] = v.eject_sites;
 }
 
 template <typename T>

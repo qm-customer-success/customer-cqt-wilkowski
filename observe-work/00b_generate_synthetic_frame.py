@@ -212,6 +212,9 @@ if GENERATE_NEW_DATA:
         frame, occupancy, coords = generate_atom_frame(
             m=GRID_ROWS,
             n=GRID_COLS,
+            image_size=(IMAGE_H, IMAGE_W),
+            spacing=SPACING,
+            sigma=SIGMA,
             warp=lambda xy: radial_warp(xy, k=RADIAL_DISTORTION_K),
         )
         frame.astype(np.uint16).ravel().tofile(DATA_DIR / f"frame_{i:03d}.raw")

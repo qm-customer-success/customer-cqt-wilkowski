@@ -413,8 +413,8 @@ def print_frame_timing(root: Path, save_path: Path | None = None) -> None:
         print(f"Saved latency figure to {save_path}")
 
 
-def print_qua_timing(job, timeout: float = 10.0) -> None:
-    """Wait for `job`'s FPGA timeline to drain, then print its qm_debug records tab-separated.
+def print_qua_timing(job, timeout: float = 10.0, save_path: Path | None = None) -> None:
+    """Wait for `job`'s FPGA timeline to drain, then print its qm_debug records as a table, and optionally save them.
 
     Requires the job to have been run with `debug=quarc.Debug(level=..., timing=True)` —
     otherwise there is nothing to drain and this prints nothing. Call it before `job.stop()`.
@@ -440,6 +440,11 @@ def print_qua_timing(job, timeout: float = 10.0) -> None:
     for row in records:
         table.add_row(*(str(value) for value in row.values()))
     Console().print(table)
+    if save_path is not None:
+        import json
+
+        Path(save_path).write_text(json.dumps(records, indent=1))
+        print(f"Saved QUA timing to {save_path}")
 
 
 def _frame_list(frames):
@@ -514,10 +519,10 @@ def classify_frames(frames, classifier_dir):
     One frame returns `(n_atoms,)`. A stack returns `(N, n_atoms)`.
     """
     from quarc_observe.calibration import CalibrationBundle
-    from quarc_observe.calibration.classifiers import classify_frame_threshold
+    from quarc_observe.calibration.classifiers import classify_frame_matched_filter
 
     bundle = CalibrationBundle.load(CURRENT_DIR / classifier_dir)
-    occupancies = np.stack([classify_frame_threshold(frame, bundle) for frame in _frame_list(frames)])
+    occupancies = np.stack([classify_frame_matched_filter(frame, bundle) for frame in _frame_list(frames)])
     return occupancies[0] if np.asarray(frames).ndim == 2 else occupancies
 
 
@@ -732,7 +737,22 @@ def plot_sorting_camera_frames(frame_init, frame_final, occ_mat_init, occ_mat_fi
     if save_path is not None:
         fig.savefig(str(save_path), dpi=150)
         print(f"Saved camera before/after figure to {save_path}")
-    plt.show()
+    _show_detached(fig)
+
+
+def _show_detached(fig):
+    """Show `fig` without blocking: a child process owns the window, so it stays drawn and responsive."""
+    if "ipykernel" in sys.modules:  # inline figures do not block
+        plt.show()
+        return
+    import pickle
+    import subprocess
+
+    code = "import pickle, sys, matplotlib.pyplot as plt; pickle.load(sys.stdin.buffer); plt.show()"
+    child = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE)
+    child.stdin.write(pickle.dumps(fig))
+    child.stdin.close()
+    plt.close(fig)  # otherwise a later plt.show() opens a second copy
 
 
 def plot_sorting_moves(frame, occ_mat, moves, calibration_dir, *, target_pattern="compact", save_path=None):
@@ -783,6 +803,7 @@ def plot_sorting_moves(frame, occ_mat, moves, calibration_dir, *, target_pattern
 def plot_hipars_moves(frame, occ_mat, moves, target_2d, calibration_dir, *, save_path=None):
     """Visualize multi-step parallel HiPARS moves (including .5 channel paths) and post-plan occupancy."""
     from hipars_plugin.params import simulate_hipars_moves
+    from matplotlib.figure import Figure
     from quarc_observe.calibration import CalibrationBundle
     from quarc_observe.calibration.visualization import plot_sorting_plan
 
@@ -801,30 +822,28 @@ def plot_hipars_moves(frame, occ_mat, moves, target_2d, calibration_dir, *, save
     to_xy = lambda r, c: (coef_x[0] + coef_x[1] * r + coef_x[2] * c, coef_y[0] + coef_y[1] * r + coef_y[2] * c)
 
     fig, axs = plt.subplots(1, 2, figsize=(12, 6))
-    scratch_fig, scratch_axs = plt.subplots(1, 2)
-    try:
-        plot_sorting_plan(
-            frame,
-            bundle,
-            occ_2d.ravel(),
-            [],
-            target_indices=target_indices,
-            target_outline="sites",
-            target_label="HiPARS target",
-            axs=[axs[0], scratch_axs[0]],
-        )
-        plot_sorting_plan(
-            frame,
-            bundle,
-            occ_after_2d.ravel(),
-            [],
-            target_indices=target_indices,
-            target_outline="sites",
-            target_label="HiPARS target",
-            axs=[axs[1], scratch_axs[1]],
-        )
-    finally:
-        plt.close(scratch_fig)
+    # Figures that are never shown bypass pyplot, so no hidden Tk window is created and destroyed.
+    scratch_axs = Figure().subplots(1, 2)
+    plot_sorting_plan(
+        frame,
+        bundle,
+        occ_2d.ravel(),
+        [],
+        target_indices=target_indices,
+        target_outline="sites",
+        target_label="HiPARS target",
+        axs=[axs[0], scratch_axs[0]],
+    )
+    plot_sorting_plan(
+        frame,
+        bundle,
+        occ_after_2d.ravel(),
+        [],
+        target_indices=target_indices,
+        target_outline="sites",
+        target_label="HiPARS target",
+        axs=[axs[1], scratch_axs[1]],
+    )
 
     n_submoves = sum(len(m) - 1 for m in moves)
     axs[1].set_title(f"After HiPARS plan ({len(moves)} parallel moves, {n_submoves} submoves)")
@@ -844,6 +863,7 @@ def plot_hipars_moves(frame, occ_mat, moves, target_2d, calibration_dir, *, save
                 xy=(xs[-1], ys[-1]),
                 xytext=(xs[-2], ys[-2]),
                 arrowprops=dict(arrowstyle="->", color=color, lw=1.3, shrinkA=0, shrinkB=0),
+                annotation_clip=False,  # ejection arrows end off the array
             )
             if label_text is not None:
                 mid = len(pts) // 2
@@ -872,38 +892,33 @@ def plot_hipars_moves(frame, occ_mat, moves, target_2d, calibration_dir, *, save
         if len(moves) > 0:
             ncols_grid = min(4, len(moves))
             nrows_grid = (len(moves) + ncols_grid - 1) // ncols_grid
-            step_fig, step_axs = plt.subplots(
-                nrows_grid, ncols_grid, figsize=(4.0 * ncols_grid, 4.0 * nrows_grid), squeeze=False
-            )
+            step_fig = Figure(figsize=(4.0 * ncols_grid, 4.0 * nrows_grid))
+            step_axs = step_fig.subplots(nrows_grid, ncols_grid, squeeze=False)
             cur_occ = occ_2d.copy()
-            dummy_fig, dummy_ax = plt.subplots(1, 1)
-            try:
-                for idx, (steps, move_paths) in enumerate(zip(moves, paths_per_move)):
-                    ax_m = step_axs[idx // ncols_grid, idx % ncols_grid]
-                    plot_sorting_plan(
-                        frame,
-                        bundle,
-                        cur_occ.ravel(),
-                        [],
-                        target_indices=target_indices,
-                        target_outline="sites",
-                        target_label="target",
-                        axs=[ax_m, dummy_ax],
-                    )
-                    legend = ax_m.get_legend()
-                    if legend is not None and idx > 0:
-                        legend.remove()
-                    _draw_move_paths(ax_m, move_paths, "cyan", None)
-                    ax_m.set_title(f"Move {idx + 1}: {len(move_paths)} atoms ({len(steps) - 1} submoves)", fontsize=9)
-                    cur_occ, _ = simulate_hipars_moves(cur_occ, [steps])
-                for idx in range(len(moves), nrows_grid * ncols_grid):
-                    step_axs[idx // ncols_grid, idx % ncols_grid].axis("off")
-            finally:
-                plt.close(dummy_fig)
+            dummy_ax = Figure().subplots()
+            for idx, (steps, move_paths) in enumerate(zip(moves, paths_per_move)):
+                ax_m = step_axs[idx // ncols_grid, idx % ncols_grid]
+                plot_sorting_plan(
+                    frame,
+                    bundle,
+                    cur_occ.ravel(),
+                    [],
+                    target_indices=target_indices,
+                    target_outline="sites",
+                    target_label="target",
+                    axs=[ax_m, dummy_ax],
+                )
+                legend = ax_m.get_legend()
+                if legend is not None and idx > 0:
+                    legend.remove()
+                _draw_move_paths(ax_m, move_paths, "cyan", None)
+                ax_m.set_title(f"Move {idx + 1}: {len(move_paths)} atoms ({len(steps) - 1} submoves)", fontsize=9)
+                cur_occ, _ = simulate_hipars_moves(cur_occ, [steps])
+            for idx in range(len(moves), nrows_grid * ncols_grid):
+                step_axs[idx // ncols_grid, idx % ncols_grid].axis("off")
             step_fig.tight_layout()
             steps_path = save_path.with_name(f"{save_path.stem}_steps{save_path.suffix}")
             step_fig.savefig(str(steps_path), dpi=150)
-            plt.close(step_fig)
             print(f"Saved per-move HiPARS breakdown to {steps_path}")
     plt.show()
 
