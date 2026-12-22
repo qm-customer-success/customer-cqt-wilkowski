@@ -8,6 +8,9 @@ dependencies = [
     "qm-qua>=1.4.1",
     "qualang-tools>=0.22.0",
     "tqdm>=4.70.0",
+    # configuration/ reads CURRENT_ENV from .env and OPX_CQT reads DATA_CONFIG_CQT.json with yaml
+    "python-dotenv",
+    "pyyaml",
 ]
 
 [tool.uv]
