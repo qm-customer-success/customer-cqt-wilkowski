@@ -18,7 +18,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
 os.environ["CURRENT_ENV"] = "CQT"  # hardware for configuration/
 
-import importlib
 import json
 
 # # AOD tone amplitudes for this scan (V per tone; trap depth ~ (X x Y)^2). Handed to cqt/configuration/OPX_CQT.py
@@ -58,18 +57,11 @@ os.environ["AOD_X_TWEEZERS"] = str(max(7, len(COLS)))
 import numpy as np
 from shared import CURRENT_DIR, DataConfig
 
-CQT_NAA_ROOT = Path("/home/opxinterfacepc/Desktop/cqt-naa")
+from cqt.cqt_naa import CQT_NAA_ROOT, TOF_YAML, start_artiq_sequence
+
 FRAMES_PER_SHOT = 3 if _settings.get("ROUND_TRIP") else 2   # round trip adds image 3 (atom back in the SLM)
 SPOT_SIGMAS = 7      # an atom = a pixel this many noise sigmas above background, as in aod_move_test.py
 SPOT_RADIUS_PX = 3   # search radius around an expected position: sites are ~13 px apart, AOD spots drift ~2 px
-
-
-# Copied from final_tof_sequence.py: runs the cqt-naa ARTIQ runner in-process, blocks until done.
-def _start_artiq_sequence(runner_path) -> None:
-    runner_path = Path(runner_path)
-    sys.path.insert(0, str(runner_path.parent))
-    runner_module = importlib.import_module(runner_path.stem)
-    runner_module.run()
 
 
 def find_spots(frame):
@@ -165,7 +157,6 @@ def plot_maps(p_all, p, cols, xs, ys, centres, label, title, path) -> None:
 
 def analyse_pickup(frames, scan, out_dir) -> None:
     """Pickup probability per scan point and tweezer, fitted overlap centres, pickup.png + pickup.npz."""
-    import matplotlib.pyplot as plt
     from quarc_observe.calibration import CalibrationBundle
 
     row, cols = scan["row"], scan["cols"]
@@ -684,14 +675,13 @@ def load_run(run_dir):
 def run_on_hardware() -> None:
     """One pickup scan on the OPX + ARTIQ, then analyse_pickup()."""
     import yaml
-    artiq_yaml = CQT_NAA_ROOT / "experiments/tof_tweezer/tof_tweezer_sequence.yaml"
-    if not yaml.safe_load(artiq_yaml.read_text()).get("trigger", {}).get("wait_for_opx", True):
+    if not yaml.safe_load(TOF_YAML.read_text()).get("trigger", {}).get("wait_for_opx", True):
         # Without it ARTIQ free-runs (~1.5 s/shot), the OPX misses pulses and job.wait() hangs forever.
-        sys.exit(f"Set wait_for_opx: true in {artiq_yaml} first.")
-    params = yaml.safe_load(artiq_yaml.read_text())
+        sys.exit(f"Set wait_for_opx: true in {TOF_YAML} first.")
+    params = yaml.safe_load(TOF_YAML.read_text())
     tof_list = next((v["tof_list"] for v in params.values() if isinstance(v, dict) and "tof_list" in v), [])
     if len(tof_list) != FRAMES_PER_SHOT:   # one ARTIQ image (and pulse) per frame, or the OPX waits forever
-        sys.exit(f"tof_list in {artiq_yaml} has {len(tof_list)} entries; ROUND_TRIP = {_settings.get('ROUND_TRIP')} "
+        sys.exit(f"tof_list in {TOF_YAML} has {len(tof_list)} entries; ROUND_TRIP = {_settings.get('ROUND_TRIP')} "
                  f"needs {FRAMES_PER_SHOT}, e.g. [10.0e-3, 110.0e-3, 210.0e-3][:{FRAMES_PER_SHOT}].")
     import quarc
     from quarc_observe import ConditionalLoadConfig, MatchedFilterConfig, Observe, ObserveModuleConfig
@@ -700,7 +690,7 @@ def run_on_hardware() -> None:
                         plot_frames, save_frames)
 
     root = CURRENT_DIR
-    import app, cqt              # registers the contracts in app/modules/ and cqt/modules/
+    import app, cqt  # noqa: F401  (registers the contracts in app/modules/ and cqt/modules/)
     quarc.build(root)
     sys.path.insert(0, str(root)); sys.path.insert(0, str(root / ".quarc" / "build"))
 
@@ -739,7 +729,7 @@ def run_on_hardware() -> None:
                     timeouts=quarc.timeouts(unary_call=num_shots * 4.2 + 120))
     try:
         frames = capture_frames_async(job, count=num_shots * FRAMES_PER_SHOT, timeout=num_shots * 4.2 + 60)
-        _start_artiq_sequence(CQT_NAA_ROOT / "experiments/tof_tweezer/tof_tweezer_run.py")
+        start_artiq_sequence(CQT_NAA_ROOT / "experiments/tof_tweezer/tof_tweezer_run.py")
         job.wait(timeout=float("inf"))
         if job.status.trigger_error:
             raise RuntimeError(job.status.trigger_error)

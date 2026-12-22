@@ -11,7 +11,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
 os.environ["CURRENT_ENV"] = "CQT"  # hardware for configuration/
 
-import importlib
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -21,12 +20,12 @@ from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
 from shared import (CURRENT_DIR, DataConfig, calibration_patch_size, camera_config, capture_frames_async,
                     default_output_dir, fetch_job_result, plot_frames, save_frames)
 
-CQT_NAA_ROOT = Path("/home/opxinterfacepc/Desktop/cqt-naa")
+from cqt.cqt_naa import CQT_NAA_ROOT, start_artiq_sequence
 SAVE_FRAMES = True   # pull every camera frame to the PC and save it
 PNG_SHOTS = 10       # PNGs (frame + classifier overlay) of this many shots; 0 = none
 
 root = CURRENT_DIR
-import app, cqt                 # registers the contracts in app/modules/ and cqt/modules/
+import app, cqt  # noqa: F401  (registers the contracts in app/modules/ and cqt/modules/)
 quarc.build(root)               # generates OpticalPumpingImageBase
 sys.path.insert(0, str(root)); sys.path.insert(0, str(root / ".quarc" / "build"))
 from cqt.impl.optical_pumping_image import PARAMS, OpticalPumpingImage, scan_points
@@ -55,9 +54,7 @@ job = quarc.run(experiment.run, root=root, debug=quarc.Debug(level=quarc.INFO, t
 try:
     if SAVE_FRAMES:
         frames_future = capture_frames_async(job, count=n_total * n_img, timeout=n_total * 3 + 120, allow_missing=True)
-    runner = CQT_NAA_ROOT / "experiments/tof_tweezer/optical_pumping_run.py"
-    sys.path.insert(0, str(runner.parent))
-    importlib.import_module(runner.stem).run()   # blocks until ARTIQ is done
+    start_artiq_sequence(CQT_NAA_ROOT / "experiments/tof_tweezer/optical_pumping_run.py")   # blocks until ARTIQ is done
     job.wait(timeout=float("inf"))
     if job.status.trigger_error:
         raise RuntimeError(job.status.trigger_error)

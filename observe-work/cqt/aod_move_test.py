@@ -12,7 +12,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: shared code and packages
 os.environ["CURRENT_ENV"] = "CQT"  # hardware for configuration/
 
-import importlib
 
 import quarc
 from quarc_observe import ConditionalLoadConfig, MatchedFilterConfig, Observe, ObserveModuleConfig
@@ -20,16 +19,9 @@ from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
 from shared import (CURRENT_DIR, DataConfig, calibration_patch_size, camera_config, capture_frames_async,
                     default_output_dir, plot_frames, save_frames)
 
-CQT_NAA_ROOT = Path("/home/opxinterfacepc/Desktop/cqt-naa")
+from cqt.cqt_naa import CQT_NAA_ROOT, start_artiq_sequence
+
 FRAMES_PER_SHOT = 2
-
-
-# Copied from final_tof_sequence.py: runs the cqt-naa ARTIQ runner in-process, blocks until done.
-def _start_artiq_sequence(runner_path) -> None:
-    runner_path = Path(runner_path)
-    sys.path.insert(0, str(runner_path.parent))
-    runner_module = importlib.import_module(runner_path.stem)
-    runner_module.run()
 
 
 SITE_THRESHOLD = 10   # counts above background (3x3 mean, 1 px blur) that mean "atom"; background tops out ~7.5
@@ -165,7 +157,7 @@ def plot_survival_spots(frames, out_dir) -> None:
 
 
 root = CURRENT_DIR
-import app, cqt              # registers the contracts in app/modules/ and cqt/modules/
+import app, cqt  # noqa: F401  (registers the contracts in app/modules/ and cqt/modules/)
 quarc.build(root)
 sys.path.insert(0, str(root)); sys.path.insert(0, str(root / ".quarc" / "build"))
 
@@ -190,7 +182,7 @@ job = quarc.run(experiment.run, root=root, debug=quarc.Debug(level=quarc.INFO, t
                 timeouts=quarc.timeouts(unary_call=num_shots * 4.2 + 120))
 try:
     frames = capture_frames_async(job, count=num_shots * FRAMES_PER_SHOT, timeout=num_shots * 4.2 + 60)
-    _start_artiq_sequence(CQT_NAA_ROOT / "experiments/tof_tweezer/tof_tweezer_run.py")
+    start_artiq_sequence(CQT_NAA_ROOT / "experiments/tof_tweezer/tof_tweezer_run.py")
     job.wait(timeout=float("inf"))
     if job.status.trigger_error:
         raise RuntimeError(job.status.trigger_error)

@@ -7,10 +7,9 @@ Per shot (ARTIQ tof_tweezer_sequence, 2 pulses back per shot):
   -> image 2 -> ARTIQ pulse "shot done" -> OPX ramps the tones down.
 """
 
-from pathlib import Path
 
 import yaml
-from configuration import (DataConfig, newman_phases_2pi, number_of_segments, segment_length,
+from configuration import (DataConfig, newman_phases_2pi, segment_length,
                            x_tweezer_elements, y_tweezer_elements)
 from generated.qua.modules.aod_move_experiment import AodMoveExperiment as AodMoveExperimentBase
 from qm.qua import Cast, align, assign, declare, fixed, for_, frame_rotation_2pi, play, ramp_to_zero, update_frequency, wait, wait_for_trigger, while_
@@ -18,12 +17,11 @@ from qm_runtime.qua.debug import INFO, qm_debug
 from qua_macros.long_wait import long_wait
 
 
-PARAMS_YAML_PATH = Path("experiments/tof_tweezer/tof_tweezer_sequence.yaml")
-CQT_NAA_ROOT = Path("/home/opxinterfacepc/Desktop/cqt-naa")
+from cqt.cqt_naa import TOF_YAML
 
 class AodMoveExperiment(AodMoveExperimentBase):
     # ARTIQ runs this many shots, so the OPX loops the same number.
-    num_shots = yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["num_shots"]
+    num_shots = yaml.safe_load(TOF_YAML.read_text())["scan"]["num_shots"]
     # Site indices into DATA_CONFIG: one X tone per column in START_COLS (a line of N tweezers in
     # row ROW). The X tones stay put; the Y tone chirps by SHIFT_ROWS rows, moving the whole line.
     ROW = 5

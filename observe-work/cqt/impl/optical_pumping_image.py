@@ -8,7 +8,6 @@ Per shot (ARTIQ scripts/optical_pumping.py with op_only: True):
   -> ARTIQ pulse 3 "shot done" (after mot_unload) -> next shot (same handshake as TofExperiment).
 """
 
-from pathlib import Path
 
 import yaml
 from configuration import DataConfig
@@ -16,8 +15,9 @@ from generated.qua.modules.optical_pumping_image import OpticalPumpingImage as O
 from qm.qua import align, assign, declare, declare_stream, for_, play, save, stream_processing, wait, wait_for_trigger, while_
 from qm_runtime.qua.debug import INFO, qm_debug
 
-PARAMS_YAML_PATH = Path("/home/opxinterfacepc/Desktop/cqt-naa/experiments/tof_tweezer/tof_tweezer_sequence.yaml")
-PARAMS = yaml.safe_load(PARAMS_YAML_PATH.read_text())
+from cqt.cqt_naa import TOF_YAML
+
+PARAMS = yaml.safe_load(TOF_YAML.read_text())
 
 
 def scan_points():

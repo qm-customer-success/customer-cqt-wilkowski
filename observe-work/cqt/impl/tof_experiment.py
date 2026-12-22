@@ -2,38 +2,34 @@
 from pathlib import Path
 import yaml
 from configuration import *
-from typing import Any
 from types import SimpleNamespace
-import quarc
 from generated.qua.modules.tof_experiment import TofExperiment as TofExperimentBase
 from qm.qua import align, assign, declare, declare_stream, for_, frame_rotation_2pi, if_, play, save, stream_processing, wait, while_, wait_for_trigger
 from qm.qua import Cast, fixed, ramp_to_zero, update_frequency
 from qm.qua import Math, else_
 from qm_runtime.qua.debug import INFO, qm_debug
-from qua_macros.array_sorting_macros import assign_tweezers_to_atoms, find_number_of_tweezers, get_current_row
+from qua_macros.array_sorting_macros import assign_tweezers_to_atoms, find_number_of_tweezers
 from cqt.qua_macros.array_sorting_macros import get_current_row_aod
-from configuration import (NUM_X_TWEEZERS, all_tweezer_elements, number_of_segments, segment_length,
+from configuration import (all_tweezer_elements, number_of_segments, segment_length,
                            x_tweezer_elements, x_tweezer_phases, y_tweezer_elements, y_tweezer_phases)
 
 from cqt.qua_macros.minimal_jerk_cqt import play_minimal_jerk_chirp
-from amplitude_calibration import load_xy_amp_calibration
 
 from qua_macros.long_wait import long_wait
 
-PARAMS_YAML_PATH = Path("experiments/tof_tweezer/tof_tweezer_sequence.yaml")
-CQT_NAA_ROOT = Path("/home/opxinterfacepc/Desktop/cqt-naa") 
+from cqt.cqt_naa import TOF_YAML
 SEQUENCE_PATH = Path("controller/ARTIQ/repository/scripts/tof_tweezer_sequence.py")
 
 class TofExperiment(TofExperimentBase):
-    num_shots = yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["num_shots"]
+    num_shots = yaml.safe_load(TOF_YAML.read_text())["scan"]["num_shots"]
     # Sorting rounds per shot = images per shot - 1 (ARTIQ triggers the OPX after every image but the last).
-    SORT_ROUNDS = len(yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["tof_list"]) - 1
+    SORT_ROUNDS = len(yaml.safe_load(TOF_YAML.read_text())["scan"]["tof_list"]) - 1
     artiq_sequence_time = (
-        float(yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["trigger"]["post_trigger_delay"])
-        + float(yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["trigger"]["qm_trigger_width"])
-        + yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["mot_loading"]["mot_load"]
-        + yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["pgc"]["pgc_time"]
-        + yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["tweezer"]["tweezer_load"]
+        float(yaml.safe_load(TOF_YAML.read_text())["trigger"]["post_trigger_delay"])
+        + float(yaml.safe_load(TOF_YAML.read_text())["trigger"]["qm_trigger_width"])
+        + yaml.safe_load(TOF_YAML.read_text())["mot_loading"]["mot_load"]
+        + yaml.safe_load(TOF_YAML.read_text())["pgc"]["pgc_time"]
+        + yaml.safe_load(TOF_YAML.read_text())["tweezer"]["tweezer_load"]
     )
     # Per-run settings (shot gap, sort / Y pass / rebalance on or off) are in TofExperimentConfig.
     # Row pass that leaves every leftover outside the target block (sort_rows_windowed), then throw
@@ -583,7 +579,7 @@ class TofExperiment(TofExperimentBase):
         (one X tone holds the column, one Y tone per atom) onto empty sites of lines with holes,
         ascending so none cross. The row-pass that follows pushes them into the target columns.
         """
-        from configuration import YPASS_X_TONE_AMPLITUDE, YPASS_Y_TONE_AMPLITUDE
+        from configuration import YPASS_Y_TONE_AMPLITUDE
 
         n = self.plan.nb_of_cols
         t0, t1, c0, c1 = self._target_block()
@@ -1243,8 +1239,6 @@ class TofExperiment(TofExperimentBase):
             align()
 
             for index, element in enumerate(x_tweezer_elements):
-                # with if_(number_of_tweezers > index):
-                # with if_((number_of_tweezers > index) & ~(detunings_qua[index] == 0)):
                 with if_((number_of_tweezers > index) & ((detunings_qua[index] > 0) | (detunings_qua[index] < 0))):
                     play_minimal_jerk_chirp(
                         element,
@@ -1255,16 +1249,6 @@ class TofExperiment(TofExperimentBase):
                         amp_calibration=self.x_amp_calibration,
                     )
 
-                    # play the y-tweezer along if there is any x-tweezer assigned
-                    # if index == 0:
-                    #     play_minimal_jerk_chirp(
-                    #         y_tweezer_elements[0],
-                    #         self.row_frequencies_qua[self.current_row],
-                    #         0,
-                    #         segment_length,
-                    #         number_of_segments,
-                    #         amp_calibration=self.y_amp_calibration,
-                    #     )
             # play the y-tweezer along if any x-tweezer moves (tone 1 may now be skipped)
             with if_(self.any_move):
                 play_minimal_jerk_chirp(

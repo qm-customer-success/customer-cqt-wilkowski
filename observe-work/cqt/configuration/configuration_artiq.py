@@ -1,14 +1,11 @@
 # %%
 
-import math
 from pathlib import Path
-from pprint import pprint
 
 import numpy as np
 import plotly.io as pio
 from qm import *
 from qm.qua import *
-from qualang_tools.config.waveform_tools import drag_gaussian_pulse_waveforms
 from qualang_tools.units import unit
 
 pio.renderers.default = "browser"

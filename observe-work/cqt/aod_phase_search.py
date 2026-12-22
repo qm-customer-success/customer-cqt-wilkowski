@@ -32,9 +32,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".quarc" / "build"))
 from cqt.impl.aod_slm_transfer_experiment import (COLS, OFFSETS_X_KHZ, OFFSETS_Y_KHZ, ROUND_TRIP,  # noqa: E402
-                                                  cached_optimised_phases_2pi, multitone_peak,
-                                                  optimised_phases_2pi)
+                                                  cached_optimised_phases_2pi, multitone_peak)
 from configuration import DataConfig, newman_phases_2pi  # noqa: E402
+from cqt.cqt_naa import TOF_YAML  # noqa: E402
 
 N_CANDIDATES = 6     # extra low-peak phase sets tried in stage 1
 REFINE_STEPS = 8     # stage 2 tries
@@ -110,8 +110,7 @@ def main() -> None:
     if len(OFFSETS_X_KHZ) * len(OFFSETS_Y_KHZ) > 1:
         print("Note: more than one offset per run; every phase set is scored over all of them together.")
     import yaml
-    params = yaml.safe_load(Path("/home/opxinterfacepc/Desktop/cqt-naa/experiments/tof_tweezer/"
-                                 "tof_tweezer_sequence.yaml").read_text())
+    params = yaml.safe_load(TOF_YAML.read_text())
     num_shots = params["scan"]["num_shots"]
 
     freqs = [int(DataConfig["tweezer_column_location"][c]) for c in COLS]

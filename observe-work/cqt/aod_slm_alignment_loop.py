@@ -31,10 +31,10 @@ import yaml
 from scipy.optimize import OptimizeWarning
 from aod_slm_transfer_test import COLS, ROW, fit_peak
 from configuration import DATA_CONFIG_PATH, Config
+from cqt.cqt_naa import TOF_YAML
 
 warnings.filterwarnings("ignore", category=OptimizeWarning)   # sparse per-site maps: the centre is all we use
 ROOT = Path(__file__).resolve().parents[1]
-ARTIQ_YAML = Path("/home/opxinterfacepc/Desktop/cqt-naa/experiments/tof_tweezer/tof_tweezer_sequence.yaml")
 # Full raster (33 scans, ~4.4 h per round), every column corrected on its own:
 # SCAN_ROWS = list(range(11))                                       # top to bottom, every row
 # COL_GROUPS = [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9], [6, 7, 8, 9, 10]]   # left to right, 5 X tones per scan
@@ -58,12 +58,12 @@ MIN_CONTRAST = 0.3        # pickup max - min over the summed map; below this the
 
 def check_artiq_yaml() -> None:
     """Refuse to start with ARTIQ settings that break the scan."""
-    params = yaml.safe_load(ARTIQ_YAML.read_text())
+    params = yaml.safe_load(TOF_YAML.read_text())
     flat = {k: v for section in params.values() if isinstance(section, dict) for k, v in section.items()}
     if not flat.get("wait_for_opx"):
-        sys.exit(f"Set wait_for_opx: true in {ARTIQ_YAML}: without it ARTIQ ignores the OPX go.")
+        sys.exit(f"Set wait_for_opx: true in {TOF_YAML}: without it ARTIQ ignores the OPX go.")
     if len(flat.get("tof_list", [])) != 2:
-        sys.exit(f"tof_list in {ARTIQ_YAML} must have 2 entries (image 1, image 2).")
+        sys.exit(f"tof_list in {TOF_YAML} must have 2 entries (image 1, image 2).")
     scans = len(SCAN_ROWS) * len(COL_GROUPS)
     print(f"{scans} scans per round x {flat.get('num_shots')} shots ~ "
           f"{scans * (flat.get('num_shots', 0) * 4.2 + 60) / 3600:.1f} h per round")

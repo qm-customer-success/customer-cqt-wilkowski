@@ -13,11 +13,9 @@ from quarc_observe.interfaces import FrameTransferInterface, ObserveInterface
 from shared import (CURRENT_DIR, DataConfig, default_output_dir, camera_config, fetch_job_result,
                     calibration_patch_size, capture_frames_async, save_frames, calibrate_atom_classifier,
                     print_frame_timing, plot_frames, plot_frame)
-import importlib
 import time
 
-CQT_NAA_ROOT = Path("/home/opxinterfacepc/Desktop/cqt-naa")
-PARAMS_YAML_PATH = Path("experiments/tof_tweezer/tof_tweezer_sequence.yaml")
+from cqt.cqt_naa import CQT_NAA_ROOT, TOF_YAML, start_artiq_sequence
 
 # Calibration run: slow shots so every frame's pixels get pulled, skip the sort,
 # then build a new classifier bundle from this run's own frames.
@@ -34,26 +32,12 @@ if CALIBRATE and not USE_ARTIQ:
 # Pull every camera frame to the PC and save it (always needed for calibration).
 SAVE_FRAMES = True
 # One readout per image in tof_list: before the sort, after each sorting round (TofExperiment.SORT_ROUNDS).
-FRAMES_PER_SHOT = len(yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["tof_list"])
-PNG_SHOTS = yaml.safe_load((CQT_NAA_ROOT / PARAMS_YAML_PATH).read_text())["scan"]["num_shots"]           # write PNGs (frame + classifier overlay) for this many shots; 0 = none
-
-
-# Copied, not imported: importing artiq_test_2 would run its whole experiment at import time.
-def _start_artiq_sequence(runner_path) -> None:
-    """Run a cqt-naa ARTIQ experiment runner in-process; blocks until the ARTIQ sequence finishes.
-
-    Requires `artiq_session` already running in cqt-naa/controller/ARTIQ. Call this AFTER
-    quarc.run has deployed the OPX, so the OPX is already parked waiting for ARTIQ's triggers.
-    """
-    runner_path = Path(runner_path)
-    sys.path.insert(0, str(runner_path.parent))
-
-    runner_module = importlib.import_module(runner_path.stem)
-    runner_module.run()
+FRAMES_PER_SHOT = len(yaml.safe_load(TOF_YAML.read_text())["scan"]["tof_list"])
+PNG_SHOTS = yaml.safe_load(TOF_YAML.read_text())["scan"]["num_shots"]           # write PNGs (frame + classifier overlay) for this many shots; 0 = none
 
 
 root = CURRENT_DIR
-import app, cqt                 # registers the contracts in app/modules/ and cqt/modules/
+import app, cqt  # noqa: F401  (registers the contracts in app/modules/ and cqt/modules/)
 quarc.build(root)               # generates TofExperimentBase from cqt/modules/tof_experiment.py
 sys.path.insert(0, str(root)); sys.path.insert(0, str(root / ".quarc" / "build"))
 
@@ -124,7 +108,7 @@ try:
                                       timeout=TofExperiment.num_shots * (CALIBRATION_GAP_S + 40) + 60,
                                       allow_missing=True)   # one lost frame must not cost the other frames
     if USE_ARTIQ:
-        _start_artiq_sequence(CQT_NAA_ROOT / "experiments/tof_tweezer/tof_tweezer_run.py")
+        start_artiq_sequence(CQT_NAA_ROOT / "experiments/tof_tweezer/tof_tweezer_run.py")
     job.wait(timeout=float("inf"))
     if job.status.trigger_error:
         raise RuntimeError(job.status.trigger_error)
