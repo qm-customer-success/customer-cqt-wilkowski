@@ -228,7 +228,7 @@ observe-work/tools
 observe-work/classical
 observe-work/data/
 observe-work/calibration_bundle/*/calibration_sites.png
-observe-work/cqt/configuration/*_before_*.json
+observe-work/configuration/*_before_*.json
 
 # quarc shell session state
 .quarc_shell*

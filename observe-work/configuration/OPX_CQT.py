@@ -172,7 +172,7 @@ def make_run_dir(label: str) -> Path:
 
     now = datetime.now()
     run_dir = (
-        Path(__file__).resolve().parents[2]
+        Path(__file__).resolve().parents[1]
         / "data"
         / now.strftime("%Y%m%d")
         / f"{now.strftime('%H%M%S')}_{label}"

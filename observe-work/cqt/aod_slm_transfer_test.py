@@ -20,10 +20,10 @@ os.environ["CURRENT_ENV"] = "CQT"  # hardware for configuration/
 
 import json
 
-# # AOD tone amplitudes for this scan (V per tone; trap depth ~ (X x Y)^2). Handed to cqt/configuration/OPX_CQT.py
+# # AOD tone amplitudes for this scan (V per tone; trap depth ~ (X x Y)^2). Handed to configuration/OPX_CQT.py
 # # through environment variables, so they must be set before `shared` / `configuration` is imported below.
 # # Only this scan (and aod_slm_alignment_loop.py, which runs it) uses them; the AOD move test and the TOF sort
-# # keep X/Y_TONE_AMPLITUDE from cqt/configuration/OPX_CQT.py.
+# # keep X/Y_TONE_AMPLITUDE from configuration/OPX_CQT.py.
 # X_AMP = 0.07   # each of the 5 X tones; they share one amplifier (peak ~2.9 x X_AMP with Newman phases)
 # Y_AMP = 0.1    # the single Y tone
 # os.environ["AOD_X_TONE_AMPLITUDE"] = str(X_AMP)
@@ -36,7 +36,7 @@ import json
 # os.environ.setdefault("SLM_ALIGN_ROW", str(ROW))   # setdefault: a full raster in the loop passes its own
 # os.environ.setdefault("SLM_ALIGN_COLS", ",".join(map(str, COLS)))
 # All AOD settings live in cqt/impl/aod_slm_transfer_experiment.py. X_AMP / Y_AMP are read from it as text and
-# handed to cqt/configuration/OPX_CQT.py through environment variables, before `shared` / `configuration` loads
+# handed to configuration/OPX_CQT.py through environment variables, before `shared` / `configuration` loads
 # below (importing that file here would load the config first). ROW / COLS are re-exported for the loop.
 import ast
 _EXPERIMENT_FILE = Path(__file__).resolve().parent / "impl" / "aod_slm_transfer_experiment.py"
@@ -51,7 +51,7 @@ if not _settings["ROW_LINE"]:   # several X tones at once: their own columns and
     assert len(COLS) * X_AMP <= 0.49, f"{len(COLS)} X tones x {X_AMP} V exceeds 0.49 V on the shared X port"
 os.environ["AOD_X_TONE_AMPLITUDE"] = str(X_AMP)
 os.environ["AOD_Y_TONE_AMPLITUDE"] = str(Y_AMP)
-# Enough X tone channels on the OPX for COLS (cqt/configuration/OPX_CQT.py defaults to 7; only this run gets more).
+# Enough X tone channels on the OPX for COLS (configuration/OPX_CQT.py defaults to 7; only this run gets more).
 os.environ["AOD_X_TWEEZERS"] = str(max(7, len(COLS)))
 
 import numpy as np

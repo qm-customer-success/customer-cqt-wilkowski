@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # observe-work/: s
 os.environ["CURRENT_ENV"] = "CQT"  # hardware for configuration/
 
 import yaml
-from cqt.configuration.configuration_artiq import *
+from configuration.configuration_artiq import *
 from qm import QuantumMachinesManager
 from qm.qua import *
 from cqt.cqt_naa import CQT_NAA_ROOT, TOF_YAML, start_artiq_sequence

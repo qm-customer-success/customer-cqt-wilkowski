@@ -18,7 +18,7 @@ CURRENT_ENV=CQT uv run python amplitude_validation.py
 | `optical_pumping_sequence.py` | Image, optical pumping, image |
 | `aod_const_on.py`, `artiq_test_2.py` | Hold constant tones; ARTIQ trigger handshake |
 | `modules/`, `impl/`, `qua_macros/` | quarc contracts, their QUA, and CQT-only macros |
-| `configuration/` | `OPX_CQT.py`, `DATA_CONFIG_CQT.json`, camera ROI, AOD amplitude CSVs; `configuration_artiq.py` is for `artiq_test_2.py` only |
+| `../configuration/` | `OPX_CQT.py` and the `*_CQT*` files: data config, camera ROI, AOD amplitude CSVs. `configuration_artiq.py` is for `artiq_test_2.py` only |
 | `cqt_naa.py` | Path of CQT's `cqt-naa` ARTIQ repository on the lab PC, and the function that starts a sequence from it |
 | `analysis/`, `docs/` | Offline analysis scripts, debugging log |
 

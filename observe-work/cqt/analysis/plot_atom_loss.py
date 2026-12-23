@@ -25,7 +25,7 @@ import numpy as np
 DATA = Path(__file__).resolve().parents[2] / "data"
 try:   # target of the CURRENT config, camera frame (AOD (r, c) -> classifier (c, n-1-r)); older runs may differ
     import json
-    TARGET_CAM = np.rot90(np.array(json.load(open(DATA.parent / "cqt/configuration/DATA_CONFIG_CQT.json"))
+    TARGET_CAM = np.rot90(np.array(json.load(open(DATA.parent / "configuration/DATA_CONFIG_CQT.json"))
                                    ["atom_target_location"]), -1).astype(bool)
 except Exception:
     TARGET_CAM = None

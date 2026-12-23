@@ -9,7 +9,7 @@ datasets:
     python amplitude_calibration.py x
     python amplitude_calibration.py y
 
-Data and coefficient CSVs are read and written next to the environment's ``DATA_CONFIG`` JSON.
+Data and coefficient CSVs are read and written in ``configuration/`` (CQT's end in ``_CQT``).
 Running without an axis argument uses the legacy filenames
 (amplitude_data.csv / amplitude_calibration_coefs.csv).
 
@@ -24,10 +24,10 @@ import matplotlib.pyplot as plt
 import numpy as np
 from qm.qua import *
 
-from configuration import DATA_CONFIG_PATH
+from configuration import CONFIG_DIR, CURRENT_ENV
 
-# Each environment has its own AOD, so its calibration CSVs sit next to its DATA_CONFIG.
-CONFIG_DIR = DATA_CONFIG_PATH.parent
+# Each environment has its own AOD: CQT's calibration CSVs carry a _CQT suffix, like its DATA_CONFIG.
+SUFFIX = "" if CURRENT_ENV == "QM" else f"_{CURRENT_ENV}"
 
 MIN_WAIT = 4
 
@@ -169,7 +169,7 @@ def load_xy_amp_calibration(
     latency_key = computation_latency_key(file_name) if file_name else "computation_latency_cc"
     calibrations: list[Calibration] = []
     for axis in ("x", "y"):
-        csv_path = directory / f"{axis}_amplitude_calibration_coefs.csv"
+        csv_path = directory / f"{axis}_amplitude_calibration_coefs{SUFFIX}.csv"
         if csv_path.exists() and not latency_only:
             calibration = load_calibration_coefs(
                 csv_path,
@@ -444,7 +444,7 @@ def check_tweezer_computation_latency(
             continue
         loaded_latency = int(calibration.computation_latency_cc)
 
-        csv_path = directory / f"{axis}_amplitude_calibration_coefs.csv"
+        csv_path = directory / f"{axis}_amplitude_calibration_coefs{SUFFIX}.csv"
         delta = reference_mode - segment_cc
         corrected_latency = loaded_latency + delta
         corrected_by_axis[axis] = corrected_latency
@@ -576,8 +576,8 @@ def calibration_csv_paths(axis: str | None = None) -> tuple[Path, Path]:
     """
     prefix = f"{axis}_" if axis else ""
     return (
-        CONFIG_DIR / f"{prefix}amplitude_data.csv",
-        CONFIG_DIR / f"{prefix}amplitude_calibration_coefs.csv",
+        CONFIG_DIR / f"{prefix}amplitude_data{SUFFIX}.csv",
+        CONFIG_DIR / f"{prefix}amplitude_calibration_coefs{SUFFIX}.csv",
     )
 
 

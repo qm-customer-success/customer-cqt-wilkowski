@@ -25,7 +25,7 @@ from qua_macros.long_wait import long_wait
 # ======== All AOD settings of the SLM pickup scan: set them here only ========
 # aod_slm_transfer_test.py reads X_AMP, Y_AMP, ROW and COLS from this file as text (they must reach the OPX
 # config before it loads), so keep these as plain numbers / lists. The AOD move test and the TOF sort keep
-# X/Y_TONE_AMPLITUDE from cqt/configuration/OPX_CQT.py.
+# X/Y_TONE_AMPLITUDE from configuration/OPX_CQT.py.
 X_AMP = 0.49    # V per X tone. The X tones share one amplifier: peak ~2.9 x X_AMP for 5 tones (Newman phases)
 Y_AMP = 0.03     # V, the single Y tone. Trap depth ~ (X_AMP x Y_AMP)^2
 ROW = 0          # SLM row the AOD picks up from (one Y tone)
@@ -98,7 +98,7 @@ ROUND_TRIP = True
 PHASES = "optimised"
 CHIRP_LATENCY_CC = 41         # clock cycles per 1 us chirp segment for the chirp-rate maths (as AodMoveExperiment)
 SHOT_GAP_CYCLES = int(200e6 / 4)   # 200 ms between shots
-# Not here (shared by every experiment, in cqt/configuration/OPX_CQT.py): rampup_length / rampdown_length (600 us).
+# Not here (shared by every experiment, in configuration/OPX_CQT.py): rampup_length / rampdown_length (600 us).
 
 
 def multitone_peak(freqs_hz, phases_2pi) -> float:
