@@ -1,6 +1,6 @@
 """Hardware, camera, and experiment configuration.
 
-``CURRENT_ENV`` (env var or ``.env``) picks the hardware: ``QM`` (default) loads ``opx`` and the JSON files
+``CURRENT_ENV`` (env var or ``.env``) picks the hardware: ``QM`` (default) loads ``OPX`` and the JSON files
 here, ``CQT`` loads ``OPX_CQT`` and the ``*_CQT`` files here, including its own amplitude-calibration CSVs.
 """
 
@@ -15,7 +15,7 @@ print(f"<< Current environment: {CURRENT_ENV} >>")
 from .json_config import CONFIG_DIR, Config
 
 if CURRENT_ENV == "QM":
-    from .opx import *
+    from .OPX import *
 
     DATA_CONFIG_PATH = CONFIG_DIR / "DATA_CONFIG.json"
     TELEDYNE_CONFIG_PATH = CONFIG_DIR / "TELEDYNE_CONFIG.json"

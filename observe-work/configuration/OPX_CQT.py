@@ -53,12 +53,9 @@ LOOPBACK_TRIGGER_LENGTH = 16  # ns
 LOOPBACK_TRIGGER_ELEMENT = "loopback_trigger"
 # Dedicated TTL lines, each on its own digital output port -- not shared with
 # the loopback test pin or any analog line.
-IMAGING_TRIGGER_DIGITAL_OUTPUT = 3
-IMAGING_TRIGGER_LENGTH = 4000  # ns; the camera trigger from main's readout/sorting (was 16)
-# main's readout/sorting play this as the camera trigger, so it is the imaging TTL line.
-CAMERA_TRIGGER_DIGITAL_OUTPUT = IMAGING_TRIGGER_DIGITAL_OUTPUT
-CAMERA_TRIGGER_LENGTH = IMAGING_TRIGGER_LENGTH
-CAMERA_TRIGGER_ELEMENT = "imaging_trigger"
+CAMERA_TRIGGER_DIGITAL_OUTPUT = 3
+CAMERA_TRIGGER_LENGTH = 4000  # ns
+CAMERA_TRIGGER_ELEMENT = "camera_trigger"
 ARTIQ_TRIGGER_DIGITAL_OUTPUT = 2
 ARTIQ_TRIGGER_LENGTH = 16000  # ns
 
@@ -224,7 +221,7 @@ def _build_controller_config():
     _lf_input(lf_fem_x, LF_FEM_DETECTOR_INPUT_PORT)
     lf_fem_y["digital_outputs"] = {
         LOOPBACK_TRIGGER_DIGITAL_OUTPUT: {},
-        IMAGING_TRIGGER_DIGITAL_OUTPUT: {},
+        CAMERA_TRIGGER_DIGITAL_OUTPUT: {},
         ARTIQ_TRIGGER_DIGITAL_OUTPUT: {},
     }
     return {"controllers": {con: {"type": "opx1000", "fems": fems} for con, fems in controllers.items()}}
@@ -305,15 +302,15 @@ _elements["detector"] = {
 }
 
 # Pure TTL, own dedicated port -- not shared with the loopback test pin or any analog line.
-_elements["imaging_trigger"] = {
+_elements[CAMERA_TRIGGER_ELEMENT] = {
     "digitalInputs": {
         "trig": {
-            "port": (CONTROLLER, LF_FEM_SLOT_Y, IMAGING_TRIGGER_DIGITAL_OUTPUT),
+            "port": (CONTROLLER, LF_FEM_SLOT_Y, CAMERA_TRIGGER_DIGITAL_OUTPUT),
             "delay": 0,
             "buffer": 0,
         }
     },
-    "operations": {"pulse": "imaging_trigger_pulse", "trigger": "imaging_trigger_pulse"},  # "trigger": main's camera pulse
+    "operations": {"trigger": CAMERA_TRIGGER_ELEMENT},
     "core": "trig_core",
 }
 _elements["artiq_trigger"] = {
@@ -368,10 +365,10 @@ config = controller_config | {
                 "constant": "constant_weights",
             },
         },
-        "imaging_trigger_pulse": {
+        CAMERA_TRIGGER_ELEMENT: {
             "operation": "control",
-            "length": IMAGING_TRIGGER_LENGTH,
-            "digital_marker": "imaging_trigger_marker",
+            "length": CAMERA_TRIGGER_LENGTH,
+            "digital_marker": "ON",
         },
         "artiq_trigger_pulse": {
             "operation": "control",
@@ -405,7 +402,6 @@ config = controller_config | {
     },
     "digital_waveforms": {
         LOOPBACK_TRIGGER_ELEMENT: {"samples": [(1, 0)]},
-        "imaging_trigger_marker": {"samples": [(1, 0)]},
         "artiq_trigger_marker": {"samples": [(0, 8000), (1, 8000)]},
         # ADC traces are stored as zeros unless the measurement pulse names a marker.
         "ON": {"samples": [(1, 0)]},

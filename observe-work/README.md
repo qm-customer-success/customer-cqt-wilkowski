@@ -32,7 +32,7 @@ quarc target list
 | `cqt/` | CQT's experiments and hardware configuration (CQT repo only), see `cqt/README.md` |
 | `amplitude_*.py` | Measure, fit, and check the AOD compensation polynomials |
 | `app/` | Quarc package: module contracts in `modules/`, QUA in `impl/` |
-| `configuration/` | OPX config (`opx.py`), `DATA_CONFIG.json`, `TELEDYNE_CONFIG.json`, amplitude CSVs. `CURRENT_ENV` picks the hardware: `QM` (default) or `CQT` |
+| `configuration/` | OPX config (`OPX.py`), `DATA_CONFIG.json`, `TELEDYNE_CONFIG.json`, amplitude CSVs. `CURRENT_ENV` picks the hardware: `QM` (default) or `CQT` |
 | `qua_macros/` | Minimal-jerk chirps, row-sorting helpers, external trigger |
 | `shared.py` | Capture arguments, frame I/O, classifier calibration, plot helpers |
 | `readout_analysis.py` | Detector ADC traces, spectrograms, and the sorting figure |
@@ -58,7 +58,7 @@ uv run python examples/03a_end_to_end_sorting_no_planner.py --opx opx --opc opc
 
 ## OPX loopback
 
-`configuration/opx.py` wires one OPX1000 controller (`con1`), LF FEM slot 5. The X tweezers and the detector measurement share analog output 1, so a splitter can send that tone to the X AOD and back into analog input 1. Y tweezers leave on analog output 8. With `--trigger_mode 2`, digital output 2 pulses Ext Trig 2.
+`configuration/OPX.py` wires one OPX1000 controller (`con1`), LF FEM slot 5. The X tweezers and the detector measurement share analog output 1, so a splitter can send that tone to the X AOD and back into analog input 1. Y tweezers leave on analog output 8. With `--trigger_mode 2`, digital output 2 pulses Ext Trig 2.
 
 ```mermaid
 flowchart LR
