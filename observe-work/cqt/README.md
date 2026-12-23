@@ -12,6 +12,7 @@ CURRENT_ENV=CQT uv run python amplitude_validation.py
 | Path | Role |
 | --- | --- |
 | `final_tof_sequence.py` | Full TOF rearrangement with ARTIQ. `USE_ARTIQ = False` is a bench test without ARTIQ, never for real data |
+| `final_tof_sequence_hipars.py` | One HiPARS parallel plan per shot between 2 images: no rounds, rebalance or eject. Tone counts and volts are at the top; `tof_list` needs 2 entries |
 | `aod_slm_transfer_test.py` | SLM to AOD pickup scan: AOD frequencies that best overlap the SLM traps |
 | `aod_slm_alignment_loop.py`, `aod_phase_search.py` | Repeat that scan to correct every site, or to find X-tone phases |
 | `aod_move_test.py` | AOD transport test: load, move, image again |
