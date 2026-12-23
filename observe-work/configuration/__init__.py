@@ -1,7 +1,7 @@
 """Hardware, camera, and experiment configuration.
 
 ``CURRENT_ENV`` (env var or ``.env``) picks the hardware: ``QM`` (default) loads ``opx`` and the JSON files
-here, ``CQT`` loads ``cqt/configuration/``. The amplitude-calibration CSVs here serve both.
+here, ``CQT`` loads ``cqt/configuration/``, including its own amplitude-calibration CSVs.
 """
 
 import os

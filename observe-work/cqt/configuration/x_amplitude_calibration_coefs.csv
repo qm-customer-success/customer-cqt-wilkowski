@@ -1,0 +1,9 @@
+center,100.202
+coefs,2.102225633762391e-07,8.240584449596984e-06,0.0004067573488734845,0.007355653829222089,0.5985136972891867
+computation_latency_cc_04_arb_tone_MJ_row_sort,88
+computation_latency_cc_03a_end_to_end_sorting,88
+computation_latency_cc_02_arb_tone_MJ_manual,15
+computation_latency_cc_03_arb_tone_MJ_sort_manual_IS,88
+computation_latency_cc_minimal_jerk_debug,18
+computation_latency_cc_SortingExperiment,90
+computation_latency_cc_TofExperiment,41

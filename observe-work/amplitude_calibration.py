@@ -9,7 +9,7 @@ datasets:
     python amplitude_calibration.py x
     python amplitude_calibration.py y
 
-Data and coefficient CSVs are read and written in ``configuration/``.
+Data and coefficient CSVs are read and written next to the environment's ``DATA_CONFIG`` JSON.
 Running without an axis argument uses the legacy filenames
 (amplitude_data.csv / amplitude_calibration_coefs.csv).
 
@@ -20,12 +20,14 @@ available to ``app/impl/sorting_experiment.py`` and ``03a_end_to_end_sorting.py`
 from pathlib import Path
 from typing import Iterable, Literal, Mapping, NamedTuple
 
-# Calibration CSVs live next to the OPX config, not in the process cwd.
-CONFIG_DIR = Path(__file__).resolve().parent / "configuration"
-
 import matplotlib.pyplot as plt
 import numpy as np
 from qm.qua import *
+
+from configuration import DATA_CONFIG_PATH
+
+# Each environment has its own AOD, so its calibration CSVs sit next to its DATA_CONFIG.
+CONFIG_DIR = DATA_CONFIG_PATH.parent
 
 MIN_WAIT = 4
 
